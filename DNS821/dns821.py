@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 # 0.9.4: openpyxl liegt im Ordner vendor bei (Firmenrechner ohne Internet/pip); ein installiertes hat Vorrang.
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor"))
 
-VERSION = "0.12.1"
+VERSION = "0.13.0"
 
 # 0.10: Browser-Oberflaeche (dns821_web.py) setzt diese beiden; leer = wie bisher.
 AUSGABE = None        # fester Ausgabeordner statt "Auswertung" (Einstellungen)
@@ -52,9 +52,21 @@ def _dt(d, t):
         y, m, dd = (int(x) for x in d.split("/"))
     else:
         mo, dd, y = d.split(".")
-        m, dd, y = MON[mo[:3]], int(dd), 2000 + int(y)
+        y = int(y)
+        m, dd, y = MON[mo[:3]], int(dd), (1900 + y if 69 <= y < 100 else 2000 + y if y < 100 else y)
+    if y < 2000:
+        # 0.13.0: Die Anlage schreibt 31.12.1969 16:00 (= Zeit 0, Uhr auf US-Pazifikzeit), wenn ein Wert nie
+        # gesetzt wurde - z. B. Wet Process End, wenn der Lauf nicht regulaer endet (Automatik verlassen).
+        # Frueher wurde 'Dec.31.69' als 2069 gelesen.
+        return None
     h, mi, se = (int(x) for x in t.split(":"))
     return dt.datetime(y, m, dd, h, mi, se)
+
+
+def _ist_1969(d):
+    """Datumstext der Anlage fuer 'nie gesetzt' (1969/12/31 bzw. Dec.31.69)."""
+    d = _clean(d or "")
+    return d.startswith("1969/") or d.endswith(".69")
 
 
 def _num(x):
@@ -88,6 +100,10 @@ class Run:
         self.hs = None           # H-Server-Info
         self.held = []           # [(Event, Art, Wartezeit min)] - durch Abbruch eines anderen Laufs angehalten
         self.events = []
+        self.ende_1969 = False   # 0.13.0: Wet Process End = 31.12.1969 (nie geschrieben)
+        self.ablauf = []         # 0.13.0: Ereignisse aus event.NN.Log der Anlage (HDXU5)
+        self.ev_hinweise = []    # 0.13.0: Automatik verlassen, Prozessauswahl neu gestartet, Rezept gewechselt ...
+        self.chemie = []         # 0.13.0: [(Chemie, Status, Text)]
 
     @property
     def interrupts(self):
@@ -113,6 +129,7 @@ class FlowStep:
         self.estimated = False
         self.units = []          # Unit-Schritte (dict)
         self.attempt = 1         # Versuch-Nr: gleicher Flow-Schritt nach Unterbrechung nochmal = Weiterfahrversuch
+        self.recipe_log = None   # 0.13.0: Name im Prozesslog, wenn das Ereignislog einen anderen zeigt
 
     @property
     def aborted(self):
@@ -159,6 +176,8 @@ def read_proc(path):
                 run.wet_start = _dt(p[1], p[2]) if len(p) > 2 else None
             elif key == "Wet Process End":
                 run.wet_end = _dt(p[1], p[2]) if len(p) > 2 else None
+                if len(p) > 2 and _ist_1969(p[1]):
+                    run.ende_1969 = True      # 0.13.0: Lauf nicht regulaer beendet
             elif key == "Flow Recipe" and fs is None:
                 run.recipe = p[1]
             elif key == "[Flow Recipe Step":
@@ -634,6 +653,8 @@ def _mitbetroffen(e, runs, min_wait=10):
         if not (r.load <= e.start and end and end > e.start):
             continue
         if r.wet_start and r.wet_start < e.start:
+            if r.interrupts:      # 0.13.0: eigener Abbruch erklaert die Wartezeit (HDXU5 28.11.)
+                continue
             art = "im Prozess angehalten"
             wait = ((r.wet_end - r.wet_start).total_seconds() / 60 - _soll_min(r)) if r.wet_end else None
         else:
@@ -664,7 +685,8 @@ def held_text(r):
                 stop = " nach %s" % done[-1].label()
         rest = "danach normal fertig" if not r.interrupts else "danach selbst unterbrochen"
         out.append("Stoerung %d%s: %s%s, Wartezeit ca. %d min, %s" % (
-            e.nr, " (Lauf %s, %s)" % (m.nr, " / ".join(m.lots)) if m else "", art, stop, wait, rest))
+            e.nr, (" (Lauf %s, %s)" % (m.nr, " / ".join(m.lots)) if m.nr is not None else " (%s)" % " / ".join(m.lots))
+            if m else "", art, stop, wait, rest))
     return "; ".join(out)
 
 
@@ -681,14 +703,24 @@ def retries(r):
         for fs in lst:
             if fs.aborted:
                 us = next(u for u in fs.units if u.get("interrupt"))
+                lief = (fs.end - fs.start) if fs.start and fs.end and not fs.estimated else fs.ran()
                 parts.append("%d. Versuch abgebrochen in %s (%s, nach %s)" % (
-                    fs.attempt, us["step"], us.get("content") or "", fs.ran()))
+                    fs.attempt, us["step"], us.get("content") or "", lief))
             else:
                 parts.append("%d. Versuch vollstaendig (%s)" % (fs.attempt, fs.ran()))
+            if fs.start and fs.end and not fs.estimated:      # 0.13.0: echte Zeiten aus dem Ereignislog
+                parts[-1] = parts[-1][:-1] + ", %s-%s%s)" % (fs.start.strftime("%H:%M:%S"), fs.end.strftime("%H:%M:%S"),
+                                                             ", als " + fs.recipe if fs.recipe != lst[0].recipe else "")
         last = lst[-1]
         after = [fs for fs in r.steps if r.steps.index(fs) > r.steps.index(last)]
         rec = [fs for fs in after if not re.search(r"RINS|DRY|QDR|LPD-OR", fs.recipe, re.I)]
-        if last.aborted and after and not rec:
+        weg = sorted(chemie_von(lst[0]) - chemie_von(last))
+        if not last.aborted and len(lst) > 1 and weg:
+            # 0.13.0 (HDXU5 28.11.): letzter "Versuch" ist ein anderes Unit-Rezept ohne die Chemie (z. B. suisen)
+            erst = lst[0].recipe if lst[0].recipe != last.recipe else "Schritt %02d" % lst[0].no
+            res = "nach %d Versuch(en) abgebrochen, %s nicht fertig - zuletzt nur %s gefahren (ohne %s)" % (
+                len(lst) - 1, erst, last.recipe or "?", ", ".join(weg))
+        elif last.aborted and after and not rec:
             res = "nach %d Versuch(en) abgebrochen, danach nur gespuelt/getrocknet (%s)" % (
                 len(lst), ", ".join(dict.fromkeys(fs.recipe for fs in after)))
         elif last.aborted:
@@ -698,6 +730,278 @@ def retries(r):
             res = "weitergefahren, Schritt wiederholt" + (", Rezept zu Ende" if after else "")
         out.append({"step": lst[0], "n": len(lst), "text": "; ".join(parts), "result": res,
                     "resume": lst[1].start if len(lst) > 1 else None})
+    return out
+
+
+
+# ---------------------------------------------------------------- Ereignislog der Anlage (0.13.0)
+# HDXU5 28.11.2026 (Thomas 30.11.): Lose ohne HCl. Im Prozesslog (Process.NN.Log / proc-*.csv) fehlen dann
+# Zeiten und Namen: Wet Process End = 31.12.1969, das Unit-Rezept eines abgebrochenen Schritts wird mit dem
+# zuletzt gewaehlten Rezept ueberschrieben (HCL-180R -> suisen), die Trocknung fehlt, wenn die Automatik
+# verlassen wird. Das Ereignislog der Anlage (event.NN.Log im Log-Ordner, Bedienung in Operation.NN.Log)
+# hat dagegen jede Schritt-Start/-Ende-Meldung mit Los, Becken und Unit-Rezept, jeden Alarm mit Becken,
+# Prozessauswahl (Weiterfahren) und Auto -> Manual.
+# Zeile: Datum,Zeit:Nr,Text,Code,Los1,Los2,Flow,Benutzer,Becken,,Unit-Rezept.Becken,Flow-Schritt,Unit-Schritt
+# Flow-Schritt im Ereignislog = Prozesslog-Nummer minus 1 (Prozesslog zaehlt ab 2), ausser bei
+# "Process Selection Start" (dort Prozesslog-Nummer, Unit-Schritt).
+class AEv:
+    __slots__ = ("t", "nr", "text", "code", "lots", "flow", "unit", "urez", "fno", "ustep", "alcode", "quelle")
+
+    def __init__(self, **k):
+        for a in self.__slots__:
+            setattr(self, a, k.get(a))
+
+    def label(self):
+        x = self.text
+        if self.urez:
+            x += " " + self.urez
+        if self.alcode:
+            info = alarm_info(self.alcode.upper())
+            x += " %s%s" % (self.alcode.upper(), (" " + info[0]) if info and info[0] else "")
+        return x
+
+
+SCHRITT_EV = ("Step Start", "Step Completed", "Process Data Notification")
+ANLAGE_EV = ("Auto -> Manual", "Manual -> Auto", "Cycle Pause", "Cycle Pause Reset", "Transfer Pause",
+             "Transfer Pause Reset", "Alarm", "Alarm Reset", "Process Selection Start")
+ABLAUF_LEISE = ("Movement Completed", "Stanby Position Movement Instruction", "Wafer Transfer Instruction",
+                "Process Data Request Signal Received", "Start Possible", "Load Request", "Unload Request",
+                "Alarm Reset Completed", "READY", "EXECUTING", "Log File Save")
+
+
+def lese_ereignislog(paths):
+    """event.NN.Log / Operation.NN.Log (auch als CSV) -> {'ev': [AEv], 'von', 'bis', 'dateien'}."""
+    seen, out = set(), []
+    for path in paths:
+        quelle = "Bedienung" if _csv_art(path) == "bedienung" else "Ereignis"
+        with open(path, encoding="latin-1") as f:
+            for raw in f:
+                line = raw.rstrip("\r\n")
+                p = [x.strip() for x in line.split(",")]
+                if len(p) < 4 or not re.match(r"\d{4}/\d\d/\d\d$|[A-Z][a-z]{2}\.\d\d\.\d\d$", p[0]):
+                    continue
+                t = _dt(p[0], p[1])
+                if t is None or (quelle, line) in seen:
+                    continue
+                seen.add((quelle, line))
+                p += [""] * (13 - len(p))
+                nr = int(p[1].split(":")[3]) if p[1].count(":") >= 3 and p[1].split(":")[3].isdigit() else 0
+                e = AEv(t=t, nr=nr, text=p[2], code=p[3], lots=tuple(x for x in (p[4], p[5]) if x), flow=p[6],
+                        unit=p[8], quelle=quelle)
+                if p[2] in ("Alarm", "Alarm Reset", "Alarm Reset Completed"):
+                    e.alcode = p[11] or p[10]
+                else:
+                    e.urez = p[10].rsplit(".", 1)[0] if p[10] else ""
+                    e.fno = int(p[11]) if p[11].isdigit() else None
+                    e.ustep = int(p[12]) if p[12].isdigit() else None
+                out.append(e)
+    out.sort(key=lambda e: (e.t, e.nr))
+    return {"ev": out, "von": out[0].t if out else None, "bis": out[-1].t if out else None,
+            "dateien": [os.path.basename(x) for x in paths]}
+
+
+def _flow_gleich(flow, recipe):
+    return not flow or flow.lower() in (recipe.lower(), recipe.lower() + ".flow")
+
+
+def _becken(u):
+    u = (u or "").upper()
+    return "LPD" if u.startswith("LPD") else u
+
+
+def ereignislog_anwenden(runs, alarms, anl):
+    """Ereignislog an die Laeufe haengen: Ablauf, echte Schrittzeiten, echte Unit-Rezepte, Becken-Belegung,
+    Alarmzuordnung ueber das Becken, Hinweise (Automatik verlassen, Weiterfahren, Rezept gewechselt)."""
+    evs = anl["ev"]
+    by_lot = defaultdict(list)
+    for e in evs:
+        for lot in e.lots:
+            by_lot[lot].append(e)
+    anlage = [e for e in evs if not e.lots and e.text in ANLAGE_EV]
+    belegung = []                            # (Becken, von, bis, Lauf)
+    anl["laeufe"] = 0
+    for r in runs:
+        if not r.load or not r.lots:
+            continue
+        lo = r.load - dt.timedelta(minutes=3)
+        hi = (r.unload or r.wet_end or r.load + dt.timedelta(hours=12)) + dt.timedelta(minutes=5)
+        mine = sorted({e for lot in r.lots for e in by_lot.get(lot, ())
+                       if lo <= e.t <= hi and _flow_gleich(e.flow, r.recipe)}, key=lambda e: (e.t, e.nr))
+        if not mine:
+            continue
+        anl["laeufe"] += 1
+        # --- Becken-Belegung (wo war der Lauf wann)
+        visits = []
+        for e in mine:
+            if e.text in SCHRITT_EV and e.unit:
+                b = _becken(e.unit)
+                if visits and visits[-1][0] == b and visits[-1][2] is None:
+                    continue
+                if visits and visits[-1][2] is None:
+                    visits[-1][2] = e.t
+                visits.append([b, e.t, None])
+            elif e.text == "Unload Request (TUP) Received" and visits and visits[-1][0] == _becken(e.unit):
+                visits[-1][2] = e.t
+        if visits and visits[-1][2] is None:
+            visits[-1][2] = r.unload or mine[-1].t
+        r.belegung = visits
+        belegung += [(b, a, z, r) for b, a, z in visits]
+        # --- echte Unit-Rezepte je Flow-Schritt (Prozesslog ueberschreibt sie beim Rezeptwechsel)
+        namen = defaultdict(list)
+        wechsel = []
+        for e in mine:
+            if e.text in ("Step Start", "Process Data Notification") and e.urez and e.fno is not None:
+                no = e.fno + 1
+                if e.urez not in namen[no]:
+                    if namen[no]:
+                        wechsel.append((e.t, no, namen[no][-1], e.urez))
+                    namen[no].append(e.urez)
+        by_no = defaultdict(list)
+        for fs in r.steps:
+            by_no[fs.no].append(fs)
+        for no, lst in by_no.items():
+            nm = namen.get(no)
+            if not nm:
+                continue
+            for i, fs in enumerate(lst):
+                echt = nm[-1] if (i == len(lst) - 1 and not fs.aborted and len(lst) > 1) else nm[0]
+                if fs.recipe != echt:
+                    fs.recipe_log, fs.recipe = fs.recipe, echt
+        # --- echte Schrittzeiten
+        sel = [e for e in mine if e.text == "Process Selection Start" and e.fno is not None]
+        for no, lst in by_no.items():
+            se = [e for e in mine if e.text in SCHRITT_EV + ("Unload Request (TUP) Received",)
+                  and e.fno is not None and e.fno + 1 == no]
+            if not se:
+                continue
+            starts = [e.t for e in se if e.text in ("Step Start", "Process Data Notification")] or [se[0].t]
+            done = [e.t for e in se if e.text in ("Step Completed", "Unload Request (TUP) Received")]
+            # Die Anlage meldet das Ende des letzten Unit-Schritts manchmal schon mit der Nummer des naechsten
+            # Flow-Schritts (09:00:59 'Step Completed RINS-ONB-2DR,5,4' = Ende SC1 STEP4) -> vor dessen Start dazu
+            nx = [e for e in mine if e.fno is not None and e.fno + 1 == no + 1 and e.text in SCHRITT_EV]
+            s_nx = min((e.t for e in nx if e.text == "Step Start"), default=None)
+            if s_nx:
+                done += [e.t for e in nx if e.text == "Step Completed" and e.t <= s_nx and (e.ustep or 0) > 1]
+            if len(lst) == 1 and not lst[0].aborted:
+                fs = lst[0]
+                fs.start, fs.end, fs.estimated = min(starts), max(done or [se[-1].t]), False
+                continue
+            # mehrere Versuche: Bloecke von erstem bis letztem Versuch (auch 'Flow Recipe Step 0' dazwischen)
+            i0, i1 = r.steps.index(lst[0]), r.steps.index(lst[-1])
+            block = r.steps[i0:i1 + 1]
+            neu = sorted({min(starts)} | {e.t for e in sel if e.fno == no and e.t > min(starts)}
+                         | {t for t, n, a, b in wechsel if n == no})
+            if len(neu) != len(block):
+                lst[0].start, lst[0].estimated = min(starts), False
+                continue
+            for k, (fs, t0) in enumerate(zip(block, neu)):
+                nxt = neu[k + 1] if k + 1 < len(neu) else None
+                al = [e.t for e in evs if e.text == "Alarm" and _becken(e.unit) == _becken(fs.unit or lst[0].unit)
+                      and t0 <= e.t and (nxt is None or e.t < nxt)]
+                if fs.aborted and al:
+                    t1 = al[0]
+                elif nxt is not None:
+                    t1 = nxt
+                else:
+                    t1 = max([t for t in done if t >= t0] or [t0])
+                fs.start, fs.end, fs.estimated = t0, t1, False
+        # --- Hinweise
+        h = []
+        for e in sel:
+            h.append((e.t, "Prozessauswahl neu gestartet ab Schritt %d.%s" % (e.fno, e.ustep or 1)))
+        for t, no, a, b in wechsel:
+            h.append((t, "Unit-Rezept gewechselt in Schritt %d: %s -> %s" % (no, a, b)))
+        ende = r.unload or mine[-1].t
+        for e in anlage:
+            if r.load <= e.t <= ende and e.text in ("Auto -> Manual", "Manual -> Auto"):
+                h.append((e.t, "Anlage: %s (Automatik verlassen)" % e.text if e.text == "Auto -> Manual"
+                          else "Anlage: %s" % e.text))
+        h = ["%s %s" % (t.strftime("%d.%m. %H:%M"), x) for t, x in sorted(h)]
+        if r.unload and anl["bis"] and anl["bis"] > r.unload and not any(e.text == "Unload Completed" for e in mine):
+            h.append("kein 'Unload Completed' im Ereignislog - Lose von Hand entnommen?")
+        r.ev_hinweise = h
+        r.ablauf = mine + [e for e in anlage if r.load <= e.t <= ende and (
+            e.text not in ("Alarm", "Alarm Reset") or any(_becken(e.unit) == b and a <= e.t <= z for b, a, z in visits)
+            or e.text in ("Auto -> Manual", "Manual -> Auto"))]
+        r.ablauf.sort(key=lambda e: (e.t, e.nr))
+    # --- Alarme ueber das Becken zuordnen (wer war zur Alarmzeit im Becken?)
+    anl["umgehaengt"] = 0
+    for a in alarms:
+        if a.how == "Los im Alarm" or _becken(a.unit) not in ("ONB1", "ONB2", "CHB1", "CHB2", "LPD"):
+            continue
+        hit = {r for b, von, bis, r in belegung if b == _becken(a.unit) and von <= a.on <= bis + dt.timedelta(seconds=60)}
+        if len(hit) != 1:
+            continue
+        r = hit.pop()
+        if a.run is not r:
+            if a.run is not None and a in a.run.alarms:
+                a.run.alarms.remove(a)
+            a.run = r
+            r.alarms.append(a)
+            r.alarms.sort(key=lambda x: x.on)
+            anl["umgehaengt"] += 1
+        a.how = "Ereignislog (Lauf in %s)" % _becken(a.unit)
+        st = [fs for fs in r.steps if fs.start and fs.end and not fs.estimated
+              and fs.start <= a.on <= fs.end + dt.timedelta(seconds=30)]
+        if st:
+            a.step = st[-1]
+
+
+# ---------------------------------------------------------------- Chemie vollstaendig? (0.13.0)
+# (Name, Muster im Unit-Rezept, Inhalte im Unit-Schritt "Process Contents")
+CHEMIE = [("HCl", r"HCL", {"HCL"}), ("SC1", r"^SC1", {"NH4OH", "H2O2"}), ("HF", r"^HF", {"HF"}),
+          ("SPM", r"SPM", {"H2SO4"}), ("O3", r"OZON|^O3", {"O3"})]
+
+
+def chemie_von(fs):
+    inhalt = {x.strip().upper() for us in fs.units for x in (us.get("content") or "").split(",")}
+    return {n for n, rx, tok in CHEMIE if re.search(rx, fs.recipe or "", re.I) or inhalt & tok}
+
+
+def chemie_normal(runs):
+    """Rezept -> Chemie eines normalen Laufs (haeufigste Menge aus Laeufen ohne Abbruch, mind. 2)."""
+    c = defaultdict(Counter)
+    for r in runs:
+        if r.steps and not any(fs.aborted for fs in r.steps) and (r.wet_end or r.unload):
+            c[r.recipe][frozenset(set().union(*(chemie_von(fs) for fs in r.steps)))] += 1
+    out = {}
+    for rec, cnt in c.items():
+        menge, n = cnt.most_common(1)[0]
+        if n >= 2:
+            out[rec] = set(menge)
+    return out
+
+
+def chemie_pruefen(r, normal):
+    """[(Chemie, 'abgebrochen'|'fehlt', Text)] - leer = alle geplanten Chemie-Schritte fertig."""
+    if not r.steps or not (r.wet_end or r.unload):
+        return []
+    geplant = set(normal.get(r.recipe) or ())
+    if not geplant:        # kein normaler Vergleichslauf: aus dem Flow-Rezeptnamen (SC1RHCL ...) und dem Lauf selbst
+        geplant = {n for n, rx, tok in CHEMIE if n != "HF" and re.search(rx.lstrip("^"), r.recipe or "", re.I)}
+    gelaufen = defaultdict(list)
+    for fs in r.steps:
+        for n in chemie_von(fs):
+            gelaufen[n].append(fs)
+    out = []
+    for n, rx, tok in CHEMIE:
+        if n not in geplant and n not in gelaufen:
+            continue
+        lst = gelaufen.get(n, [])
+        if any(not fs.aborted for fs in lst):
+            continue
+        if lst:
+            nos = {fs.no for fs in lst}
+            ab = [fs for fs in r.steps if fs.no in nos and fs.aborted]     # auch Wiederholungen ohne Inhalt (nur DIP)
+            rx_ok = re.search(rx, lst[0].recipe or "", re.I)
+            name = "%02d %s %s" % (lst[0].no, lst[0].unit, lst[0].recipe if rx_ok else "(im Prozesslog: %s)" % (
+                lst[0].recipe or "-"))
+            zeiten = ", ".join("%s-%s" % (fs.start.strftime("%H:%M"), fs.end.strftime("%H:%M"))
+                               for fs in ab if fs.start and fs.end and not fs.estimated)
+            out.append((n, "abgebrochen", "%s abgebrochen (%s, %d Versuch%s%s)" % (
+                n, name, len(ab), "e" if len(ab) != 1 else "", ": " + zeiten if zeiten else "")))
+        else:
+            out.append((n, "fehlt", "%s fehlt (Schritt nicht gelaufen)" % n))
     return out
 
 
@@ -793,6 +1097,11 @@ def problemgruende(r, norm, eq=None):
     """Liste (Art, Text) - leer = kein Problemlot."""
     g = []
     fertig = bool(r.wet_end or r.unload)
+    if r.chemie:                 # 0.13.0: geplante Chemie nicht (fertig) gelaufen - wichtigster Grund
+        g.append(("Chemie", "; ".join(t for n, st, t in r.chemie)))
+    if r.ende_1969:              # 0.13.0
+        g.append(("Lauf unvollstaendig", "Wet Process End nicht geschrieben (Anlage: 31.12.1969) - Lauf nicht "
+                  "regulaer beendet, z. B. Automatik verlassen" + ("; " + "; ".join(r.ev_hinweise) if r.ev_hinweise else "")))
     if not r.steps:
         # 0.11.0: lief beim Export noch (oder noch nicht nass) -> kein Problemlot
         return [("Schritte", "keine Schritte im Prozesslog")] if fertig else []
@@ -827,6 +1136,11 @@ def problemgruende(r, norm, eq=None):
     last = r.steps[-1]
     normal_dry = soll[-1][2] if soll else None
     if not ist_trocknung(last.recipe, eq) and last.recipe != normal_dry:
+        lpd = [e for e in r.ablauf if e.text == "Step Completed" and _becken(e.unit) == "LPD"]
+        if last.unit == "LPD" and lpd:          # 0.13.0: Ereignislog zeigt die Trocknung, Prozesslog nicht
+            g.append(("Trocknung", "nicht im Prozesslog, laut Ereignislog LPD-Schritte %s-%s" % (
+                lpd[0].t.strftime("%d.%m. %H:%M"), lpd[-1].t.strftime("%H:%M"))))
+            return g
         if re.match(r"rinse.?dry", last.recipe or "", re.I):
             txt = "%s statt %s: Prozess nach Chemie/Spuelung abgebrochen, nur gespuelt/getrocknet" % (
                 last.recipe, normal_dry or "Standard-DRY")
@@ -842,6 +1156,10 @@ def einstufung(g):
     """Kurze Einstufung fuer Filter/Sortierung (Thomas 22.11.: abgebrochen mit Alarm | Schrittzahl | Trocknung)."""
     art = {a for a, t in g}
     out = []
+    if "Chemie" in art:              # 0.13.0
+        out.append("Chemie unvollstaendig")
+    if "Lauf unvollstaendig" in art:
+        out.append("Lauf nicht beendet")
     if "Abbruch" in art:
         out.append("Abbruch mit Alarm" if "Alarm" in art else "Abbruch ohne Alarm")
     elif "Alarm" in art:
@@ -922,7 +1240,7 @@ def warte_hinweis(r):
 EXCEL_MAX = 1000000
 
 
-def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=None, export=None):
+def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=None, export=None, anl=None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -961,7 +1279,9 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
     sel.sort(key=lambda r: r.load)
     # 0.11.0: Problemlots und Wartezeiten vorab, damit sie auch im Blatt Laeufe stehen (Filter)
     norm = normalfolgen(runs)
+    chem_norm = chemie_normal(runs)          # 0.13.0
     for r in runs:
+        r.chemie = chemie_pruefen(r, chem_norm)
         r.problem = problemgruende(r, norm, eq)
     wartezeiten(runs)
     ws = wb.active
@@ -988,18 +1308,22 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
                      einstufung(r.problem) or None,
                      round(w["warten"], 1) if w else None,
                      round(w["lpd"], 1) if w and w["lpd"] is not None else None,
-                     warte_hinweis(r)])
+                     warte_hinweis(r),
+                     "; ".join(t for n, st, t in r.chemie) or None,
+                     "fehlt (1969)" if r.ende_1969 else None,
+                     "; ".join(r.ev_hinweise) or None])
     sheet(ws, ["Process-Nr", "Stoerung Nr", "Lot Loading", "Lot Unloading", "Wet Start", "Wet End", "Lose", "Rezept",
                "Wafer", "Lauf min", "Nass min", "Soll Schritte min", "Unterbrechung", "Temp-Alarm",
                "Chem-Alarm", "Res-Alarm", "Unterbrochener Schritt", "Alarme (Anlage)", "Alarmtexte",
                "H-Server Pause min", "Weiterfahrversuche", "Ergebnis", "Angehalten durch Abbruch",
                "H-Server Los empfangen",
                "H-Server entladen", "Problemlot", "Transport+Warten min", "Warten vor Trockner min",
-               "Warten laenger als ueblich"], rows,
+               "Warten laenger als ueblich", "Chemie unvollstaendig", "Wet End Anlage", "Ablauf (Ereignislog)"], rows,
           {"Problemlot": 26, "Warten laenger als ueblich": 40, "Lot Loading": 18, "Lot Unloading": 18, "Wet Start": 18, "Wet End": 18, "Lose": 18,
            "Unterbrochener Schritt": 40, "Alarmtexte": 60, "H-Server Los empfangen": 18, "H-Server entladen": 18,
-           "Weiterfahrversuche": 70, "Ergebnis": 34, "Angehalten durch Abbruch": 70},
-          mark=lambda row: row[12] or row[13] or row[14] or row[15] or row[17] or row[22] or row[25])
+           "Weiterfahrversuche": 70, "Ergebnis": 34, "Angehalten durch Abbruch": 70,
+           "Chemie unvollstaendig": 50, "Ablauf (Ereignislog)": 70},
+          mark=lambda row: row[12] or row[13] or row[14] or row[15] or row[17] or row[22] or row[25] or row[29] or row[30])
 
     ws = wb.create_sheet("Alarme")
     rows = []
@@ -1014,7 +1338,8 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
                      " / ".join(a.lots), a.recipe, a.hs_time,
                      a.run.nr if a.run else None, " / ".join(a.run.lots) if a.run else None,
                      a.run.recipe if a.run else None,
-                     ("%02d %s %s%s" % (a.step.no, a.step.unit, a.step.recipe, " (gesch.)" if a.step.estimated else ""))
+                     ("%02d %s %s%s" % (a.step.no, a.step.unit, a.step.recipe, " (gesch.)" if a.step.estimated else
+                                         " (Versuch %d)" % a.step.attempt if a.step.attempt > 1 else ""))
                      if a.step else None, a.how])
     sheet(ws, ["Stoerung Nr", "Rolle", "Alarm ein", "Alarm aus", "Dauer min", "Code", "Text", "Level", "FabView-Code",
                "Kategorie (Abbruchformular)", "Einheit", "Los (Anlage)",
@@ -1027,7 +1352,8 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
     for r in sel:
         for fs in r.steps:
             for us in fs.units:
-                rows.append([r.nr, " / ".join(r.lots), r.recipe, fs.no, fs.attempt, fs.unit, fs.recipe, fs.start, fs.end,
+                rows.append([r.nr, " / ".join(r.lots), r.recipe, fs.no, fs.attempt, fs.unit,
+                             fs.recipe + (" (Prozesslog: %s)" % fs.recipe_log if fs.recipe_log else ""), fs.start, fs.end,
                              "ja" if fs.estimated else "", us["step"], us.get("content"),
                              str(us["time"]) if us.get("time") else None,
                              *(_num(x) for x in ((us.get("temp") or []) + [None] * 4)[:4]),
@@ -1081,7 +1407,8 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
 
     ws = wb.create_sheet("Problemlots")
     rows = []
-    arten = ["Abbruch", "Alarm", "Schritt doppelt", "Schritt fehlt", "Schritt anders/extra", "Trocknung"]
+    arten = ["Abbruch", "Alarm", "Schritt doppelt", "Schritt fehlt", "Schritt anders/extra", "Trocknung",
+             "Lauf unvollstaendig"]
     for r in sel:
         g = r.problem
         if not g:
@@ -1089,18 +1416,46 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
         rt = retries(r)
         art = {a for a, t in g}
         soll = norm.get(r.recipe)
-        rows.append([r.nr, r.load, r.wet_end, " / ".join(r.lots), r.recipe, einstufung(g),
+        rows.append([r.nr, r.load, r.wet_end or ("fehlt (1969)" if r.ende_1969 else None), " / ".join(r.lots),
+                     r.recipe, einstufung(g), "; ".join(t for n, st, t in r.chemie) or None,
                      *[("x" if a in art else "nur Be-/Entladung" if a == "Alarm" and "Alarm (Be-/Entladung)" in art
                         else None) for a in arten],
                      len(soll) if soll else None, len(r.steps),
                      r.steps[-1].recipe if r.steps else None,
                      "; ".join("%s: %s" % (a, t) for a, t in g),
-                     "; ".join(x["result"] for x in rt) or None, held_text(r) or None])
-    sheet(ws, ["Process-Nr", "Lot Loading", "Wet End", "Lose", "Rezept", "Einstufung", *arten,
+                     "; ".join(x["result"] for x in rt) or None, held_text(r) or None,
+                     "; ".join(r.ev_hinweise) or None])
+    sheet(ws, ["Process-Nr", "Lot Loading", "Wet End", "Lose", "Rezept", "Einstufung", "Chemie unvollstaendig",
+               *arten,
                "Schritte normal", "Schritte gefahren", "Letzter Schritt (Trocknung)", "Details", "Ergebnis",
-               "Angehalten durch Abbruch"], rows,
+               "Angehalten durch Abbruch", "Ablauf (Ereignislog)"], rows,
           {"Lot Loading": 18, "Wet End": 18, "Lose": 18, "Einstufung": 30, "Letzter Schritt (Trocknung)": 22,
-           "Details": 90, "Ergebnis": 40, "Angehalten durch Abbruch": 50})
+           "Details": 90, "Ergebnis": 40, "Angehalten durch Abbruch": 50, "Chemie unvollstaendig": 50,
+           "Ablauf (Ereignislog)": 70},
+          mark=lambda row: row[6])
+
+    # 0.13.0: Ablauf der Problemlots aus dem Ereignislog der Anlage (Schritt fuer Schritt)
+    if anl:
+        ws = wb.create_sheet("Ablauf Problemlots")
+        rows = []
+        al_text = {}
+        for a in alarms:
+            al_text.setdefault(a.code.upper(), a.text)
+        for r in sel:
+            if not r.problem or not r.ablauf:
+                continue
+            for e in r.ablauf:
+                if e.text in ABLAUF_LEISE:
+                    continue
+                code = (e.alcode or "").upper()
+                rows.append([" / ".join(r.lots), r.recipe, e.t, e.text, _becken(e.unit) or None, e.urez or None,
+                             (e.fno + (0 if e.text == "Process Selection Start" else 1)) if e.fno is not None else None,
+                             e.ustep, code or None, al_text.get(code) or (alarm_info(code)[0] if code else None),
+                             e.quelle])
+        sheet(ws, ["Lose", "Rezept", "Zeit (Anlage)", "Ereignis", "Becken", "Unit-Rezept", "Flow-Schritt",
+                   "Unit-Schritt", "Alarm", "Alarmtext", "Quelle"], rows,
+              {"Lose": 18, "Zeit (Anlage)": 18, "Ereignis": 34, "Unit-Rezept": 18, "Alarmtext": 40},
+              mark=lambda row: row[8] or row[3] in ("Auto -> Manual", "Process Selection Start", "Cycle Pause"))
 
     # 0.11.0: Wartezeiten je Lauf (Transport + Warten = Nasszeit minus gefahrene Schritte)
     ws = wb.create_sheet("Wartezeiten")
@@ -1136,6 +1491,9 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
         ("davon mit Unterbrechung/Alarmflag", sum(1 for r in sel if any(r.flags().values()))),
         ("davon mit zugeordnetem Anlagenalarm", sum(1 for r in sel if r.alarms)),
         ("Problemlots (Blatt Problemlots)", sum(1 for r in sel if getattr(r, "problem", None))),
+        ("  Chemie unvollstaendig (Lose!)", "; ".join("%s: %s" % (" / ".join(r.lots), ", ".join(
+            "%s %s" % (n, st) for n, st, t in r.chemie)) for r in sel if r.chemie) or 0),
+        ("  Lauf ohne Wet Process End (1969)", sum(1 for r in sel if r.ende_1969)),
         *[("  " + k, v) for k, v in Counter(einstufung(r.problem) for r in sel if r.problem).most_common()],
         ("Trockenschritt (letzter Schritt, Laeufe)", "; ".join(
             "%s %s: %d%s" % (u, n, c, "" if ist_trocknung(n, eq) else " (nicht in %s)" % TROCKNUNG_DATEI)
@@ -1153,6 +1511,14 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
         ("  davon ohne Barcode (Zeit aus .lot)", sum(1 for r in sel if r.hs and r.hs.get("ohne_barcode"))),
         ("DNS821-Version", VERSION),
     ]
+    if anl:
+        info += [("Ereignislog Anlage (event/Operation.NN.Log)", "%s bis %s, %d Meldungen" % (
+                     anl["von"].strftime("%d.%m.%y %H:%M"), anl["bis"].strftime("%d.%m.%y %H:%M"), len(anl["ev"]))
+                  if anl["ev"] else "leer"),
+                 ("  Laeufe mit Ereignissen", anl.get("laeufe", 0)),
+                 ("  Unit-Rezept im Prozesslog ueberschrieben (Laeufe)",
+                  sum(1 for r in sel if any(fs.recipe_log for fs in r.steps))),
+                 ("  Alarme ueber Becken-Belegung neu zugeordnet", anl.get("umgehaengt", 0))]
     for k, v in info:
         ws.append([k, v])
     ws.column_dimensions["A"].width = 52
@@ -1163,12 +1529,15 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
         for c in row:
             if isinstance(c.value, dt.datetime):
                 c.number_format = "DD.MM.YY hh:mm:ss"
-    for name in ("Alarme", "Schritte", "Stoerungen", "Problemlots", "Wartezeiten"):
+    for name in ("Alarme", "Schritte", "Stoerungen", "Problemlots", "Wartezeiten", "Ablauf Problemlots"):
+        if name not in wb.sheetnames:
+            continue
         for row in wb[name].iter_rows(min_row=2):
             for c in row:
                 if isinstance(c.value, dt.datetime):
                     c.number_format = "DD.MM.YY hh:mm:ss"
-    order = ["Abgleich", "Problemlots", "Stoerungen", "Laeufe", "Wartezeiten", "Alarme", "Schritte"]
+    order = ["Abgleich", "Problemlots", "Ablauf Problemlots", "Stoerungen", "Laeufe", "Wartezeiten", "Alarme", "Schritte"]
+    order = [n for n in order if n in wb.sheetnames]
     wb._sheets = [wb[n] for n in order] + [w for w in wb._sheets if w.title not in order]
     if export:
         stat = export_blaetter(wb, runs, lese_export(export), period[0], period[1])
@@ -1229,7 +1598,7 @@ def lese_anlage(procs, als):
     return runs, alarms
 
 
-def verknuepfen(eq, runs, alarms, hsdir, von, bis):
+def verknuepfen(eq, runs, alarms, hsdir, von, bis, anl=None):
     """H-Server-Tage = Zeitraum plus je ein Tag davor/danach (Laeufe ueber Mitternacht)."""
     days = None
     if von and bis:
@@ -1238,6 +1607,8 @@ def verknuepfen(eq, runs, alarms, hsdir, von, bis):
     ev = read_hserver(hsdir, eq, days) if hsdir else []
     off, diffs = clock_offset(alarms, ev)
     assign(runs, alarms)
+    if anl:
+        ereignislog_anwenden(runs, alarms, anl)      # 0.13.0: echte Schrittzeiten, Rezeptnamen, Becken bei Alarm
     link_hserver(runs, ev, off)
     events = build_events(runs, alarms, ev, off)
     return ev, off, diffs, events
@@ -1362,10 +1733,20 @@ def h_server_auswerten(names, von=None, bis=None, frage=None):
     return outs
 
 
+ROH_RE = re.compile(r"^(process|alarm|event|operation)\.\d+\.log$", re.I)     # 0.13.0: Rohdateien HDXU5 (Log-Ordner)
+ROH_ART = {"process": "proc", "alarm": "al", "event": "ereignis", "operation": "bedienung"}
+
+
 def _csv_art(path):
     """0.9.4: CSV nach Name oder Inhalt erkennen -> 'proc', 'al', 'export' oder None.
-    Der Name ist frei (z. B. 16-18-06-proc.csv), entscheidend ist der Anfang der Datei."""
+    Der Name ist frei (z. B. 16-18-06-proc.csv), entscheidend ist der Anfang der Datei.
+    0.13.0: auch die Rohdateien der Anlage (Process.01.Log, Alarm.01.Log, event.01.Log, Operation.01.Log)
+    -> zusaetzlich 'ereignis' und 'bedienung'."""
     name = os.path.basename(path).lower()
+    name = re.sub(r"^.*_(?=(process|alarm|event|operation)\.\d+\.log$)", "", name)    # ZIP-Praefix
+    m = ROH_RE.match(name)
+    if m:
+        return ROH_ART[m.group(1).lower()]
     if name.startswith(EXPORT_PREFIX):
         return "export"
     try:
@@ -1373,8 +1754,12 @@ def _csv_art(path):
             kopf = f.read(4000)
     except OSError:
         return None
-    if "-----< Log\\Process." in kopf or "LotID 1," in kopf:
+    if "-----< Log\\Process." in kopf or "LotID 1," in kopf or re.search(r"^>\s*\n\s*LotID,", kopf.replace("\r", ""), re.M):
         return "proc"
+    if re.search(r",(Step Start|Step Completed|Movement Completed|Process Data Notification),40[0-9a-f]{2},", kopf):
+        return "ereignis"
+    if re.search(r",(CREATE Start|Log File Save|Alarm Reset),50[0-9a-f]{2},", kopf):
+        return "bedienung"
     if re.search(r"^\d{4}/\d\d/\d\d,\d\d:\d\d:\d\d\s*,[^,]*,[A-Z0-9]{4},(ON|OFF)", kopf, re.M):
         return "al"
     if name.startswith("proc"):
@@ -1424,7 +1809,7 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
         while eq not in ANLAGEN:
             eq = frage("Welche Anlage ist das? (%s): " % ", ".join(a.lower() for a in ANLAGEN)).strip().upper()
     tmp = tempfile.mkdtemp(prefix="dns821_")
-    procs, als, export = [], [], []
+    procs, als, export, ereig = [], [], [], []
     namen = None
     if dateien:
         namen = {os.path.normcase(os.path.abspath(d)) for d in dateien}
@@ -1436,25 +1821,28 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
             continue
         full = os.path.join(folder, fn)
         low = fn.lower()
-        art = _csv_art(full) if low.endswith(".csv") else None
+        art = _csv_art(full) if low.endswith(".csv") or ROH_RE.match(low) else None
         if art == "proc":
             procs.append(full)
         elif art == "al":
             als.append(full)
         elif art == "export":
             export.append(full)
+        elif art in ("ereignis", "bedienung"):     # 0.13.0
+            ereig.append(full)
         elif low.endswith(".zip"):
             try:
                 with zipfile.ZipFile(full) as z:
                     for info in z.infolist():
                         name = os.path.basename(info.filename).lower()
-                        if not name.endswith(".csv"):
+                        roh = ROH_RE.match(name)               # 0.13.0: Process.01.Log usw. im ZIP
+                        if not name.endswith(".csv") and not roh:
                             continue
                         if name.endswith(("-proc.csv", "_proc.csv")):     # 0.9.4: z. B. 16-18-06-proc.csv
                             name = "proc-" + name
                         elif name.endswith(("-al.csv", "_al.csv")):
                             name = "al-" + name
-                        if not name.startswith(("proc", "al") + EXPORT_PREFIX):
+                        if not roh and not name.startswith(("proc", "al") + EXPORT_PREFIX):
                             continue
                         try:
                             data = z.read(info)
@@ -1464,7 +1852,9 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
                         target = os.path.join(tmp, "%s_%s" % (os.path.splitext(fn)[0], os.path.basename(info.filename)))
                         with open(target, "wb") as f:
                             f.write(data)
-                        if name.startswith(EXPORT_PREFIX):
+                        if roh:
+                            {"proc": procs, "al": als}.get(ROH_ART[roh.group(1)], ereig).append(target)
+                        elif name.startswith(EXPORT_PREFIX):
                             export.append(target)
                         else:
                             (procs if name.startswith("proc") else als).append(target)
@@ -1491,6 +1881,8 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
     print("Anlage:            %s" % eq)
     print("Prozesslog (proc): %s" % (", ".join(os.path.basename(p) for p in procs) or "-- keins --"))
     print("Alarme Anlage (al):%s" % (" " + ", ".join(os.path.basename(p) for p in als) if als else " -- keine --"))
+    if ereig:
+        print("Ereignislog Anlage:  %s" % ", ".join(os.path.basename(p) for p in ereig))
     if logs:
         hs = hs_unter or folder
         print("H-Server-Logs:     %d Tage im Ordner%s" % (len(logs), " " + os.path.basename(hs_unter) if hs_unter else ""))
@@ -1511,6 +1903,7 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
         return [h_auswerten(eq, hs, _ausgabe_ordner(folder), von, bis)]
     print("\nLese das Prozesslog ... (grosse Dateien brauchen ein paar Minuten)")
     runs, alarms = lese_anlage(procs, als)
+    anl = lese_ereignislog(ereig) if ereig else None
     loads = [r.load for r in runs if r.load]
     print("Prozesslog enthaelt %d Laeufe vom %s bis %s" % (
         len(runs), min(loads).strftime("%d.%m.%Y"), max(loads).strftime("%d.%m.%Y")))
@@ -1526,7 +1919,7 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
     tage = (bis - von).days
     print("\nWerte %s bis %s aus (%d Tage)%s ..." % (von.strftime("%d.%m.%Y"), (bis - dt.timedelta(days=1)).strftime(
         "%d.%m.%Y"), tage, ", H-Server-Logs vom Netz koennen dauern" if hs and not logs and tage > 31 else ""))
-    ev, off, diffs, events = verknuepfen(eq, runs, alarms, hs, von, bis)
+    ev, off, diffs, events = verknuepfen(eq, runs, alarms, hs, von, bis, anl)
     if hs:
         hd = sorted({e[0].date() for e in ev})
         print("H-Server: %d Tage gelesen%s" % (len(hd), " (%s bis %s)" % (
@@ -1537,7 +1930,7 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
         eq, von.strftime("%y%m%d"), (bis - dt.timedelta(days=1)).strftime("%y%m%d"))))
     if export:
         print("Vollexport der Anlage:  %d Dateien (Trace, Temperatur, Ereignisse)" % len(export))
-    write_xlsx(out, eq, runs, alarms, off, diffs, ev, (von, bis), events, hs, export)
+    write_xlsx(out, eq, runs, alarms, off, diffs, ev, (von, bis), events, hs, export, anl)
     outs = [out]
     sel = [r for r in runs if r.load and von <= r.load < bis]
     nst = sum(1 for e in events if e.follow and (e.runs or e.pause) and von <= e.start < bis)

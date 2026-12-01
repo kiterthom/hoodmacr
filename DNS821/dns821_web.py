@@ -150,8 +150,10 @@ class Web:
             if os.path.isdir(p):
                 arten.append("Ordner %s" % os.path.basename(p.rstrip("\\/")))
             else:
-                arten.append("%s (%s)" % (os.path.basename(p), {"proc": "Prozesslog", "al": "Alarme", "export": "Vollexport"}.get(
-                    dns821._csv_art(p) if p.lower().endswith(".csv") else None, "ZIP" if p.lower().endswith(".zip") else "?")))
+                arten.append("%s (%s)" % (os.path.basename(p), {"proc": "Prozesslog", "al": "Alarme", "export": "Vollexport",
+                                                                "ereignis": "Ereignislog", "bedienung": "Bedienung"}.get(
+                    dns821._csv_art(p) if p.lower().endswith(".csv") or dns821.ROH_RE.match(os.path.basename(p))
+                    else None, "ZIP" if p.lower().endswith(".zip") else "?")))
         eq = dns821._anlage_aus_pfad(pf[0])
         return {"ok": True, "text": ", ".join(arten) + (" · Anlage %s" % eq if eq else ""), "anlage": eq}
 

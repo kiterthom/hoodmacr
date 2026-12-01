@@ -1,7 +1,7 @@
-# DNS821 0.12.1
+# DNS821 0.13.0
 
 ## So geht es (kurz)
-1. ZIP **entpacken** (Rechtsklick auf DNS821-0.12.1.zip > Alle extrahieren). Nicht im ZIP doppelklicken.
+1. ZIP **entpacken** (Rechtsklick auf DNS821-0.13.0.zip > Alle extrahieren). Nicht im ZIP doppelklicken.
 2. Im entpackten Ordner **DNS821.bat** doppelklicken. Ein schwarzes Fenster geht auf und der Browser zeigt
    die Bedienung (gleich aufgebaut wie makro3). Das schwarze Fenster offen lassen, solange man auswertet.
 3. Links die **Anlage** anklicken (HDXU1 ... HDXN2 oder "alle"). Darunter steht, fuer welche Tage es
@@ -9,6 +9,8 @@
 4. **Diskettendaten** (freiwillig): Ordner oder die beiden CSV-Dateien der Anlage eintragen. Pfad holen:
    im Explorer markieren, Umschalt + Rechtsklick > "Als Pfad kopieren", ins Feld einfuegen.
    Darunter steht, was erkannt wurde (Prozesslog, Alarme, Anlage). Leer = nur H-Server.
+   HDXU5 (ab 0.13.0): am besten den ganzen Log-Ordner der Anlage mitnehmen (Process.NN.Log, Alarm.NN.Log,
+   **event.NN.Log**, Operation.NN.Log, gern auch als ZIP). Das Ereignislog zeigt, was wirklich lief.
 5. **Zeitraum**: im Kalender erst den Start-, dann den End-Tag anklicken (grau = H-Server-Logs vorhanden),
    oder Knoepfe heute / gestern / Wochenende / 7 Tage / 30 Tage / alles.
 6. **Auswerten** klicken. Rechts im Protokoll steht, was passiert (dasselbe wie frueher im schwarzen Fenster).
@@ -281,6 +283,32 @@ Gilt fuer die H-Server-Auswertung und fuer die Auswertung mit Diskette (wenn H-S
   | HDXN1 | 59 / 64 | 59 / 59 | 6 | 4 |
   | HDXN2 | 59 / 61 | 56 / 57 | 6 | 40 |
   HDXU1/2 streuen deutlich mehr als die anderen (HDXU1 Laden Port 1 bis 254 s, an jedem Tag 1-9 Mal ueber 80 s).
+
+## Neu in 0.13.0 (01.12.2026): Lose ohne Chemie erkennen (HDXU5 28.11., kein HCl)
+Anlass: HDXU5 am 28.11.2026, ONB1 "chemical level lower error" mitten im HCl-Schritt. Lose 6325312/6325310
+bekamen HCl nur angefangen (4 Versuche je ca. 2-3 min, dann nur gespuelt), 6331833/6309537 bekamen SC1 nur
+angefangen und **gar kein HCl**. 0.12.1 hat das nicht sauber gezeigt.
+
+* **Datum 1969**: Die Anlage schreibt 31.12.1969 16:00, wenn ein Wert nie gesetzt wurde (z. B. Wet Process End,
+  wenn der Kollege die Automatik verlaesst). 0.12.1 las das als **2069** und haengte deshalb alle spaeteren
+  Alarme (bis 30.11.) an den Lauf. Jetzt: Wet End leer, Spalte **Wet End Anlage** = "fehlt (1969)",
+  Problemlot-Grund **Lauf unvollstaendig** ("Lauf nicht beendet" in der Einstufung).
+* **Chemie unvollstaendig** (neue Spalte in Problemlots und Laeufe, steht in der Einstufung vorn, im Blatt
+  Abgleich mit Losnummern): Fuer jedes Rezept wird aus normalen Laeufen bestimmt, welche Chemie dazugehoert
+  (HCl, SC1, HF, SPM, O3 - aus Unit-Rezept und "Process Contents"). Fehlt sie oder ist jeder Versuch
+  abgebrochen, steht z. B. "HCl fehlt" oder "HCl abgebrochen (07 ONB1 HCL-180R, 4 Versuche: 09:04-09:07, ...)".
+* **Ereignislog der Anlage** (event.NN.Log, Operation.NN.Log, auch im ZIP): wird jetzt mitgelesen. Daraus:
+  * echte Start-/Endzeiten der Schritte (statt geschaetzt), auch je Weiterfahrversuch;
+  * das **echte Unit-Rezept**: das Prozesslog ueberschreibt den Namen beim Rezeptwechsel (HCL-180R wurde dort
+    zu "suisen"). Blatt Schritte zeigt dann "HCL-180R (Prozesslog: suisen)";
+  * Alarme werden dem Lauf zugeordnet, der zur Alarmzeit **im Becken** war ("Ereignislog (Lauf in ONB1)") -
+    vorher blieb z. B. der ONB1-Alarm 10:59 ohne Lauf, weil zwei Laeufe gleichzeitig nass waren;
+  * Spalte **Ablauf (Ereignislog)**: Prozessauswahl neu gestartet, Unit-Rezept gewechselt, Auto -> Manual,
+    kein "Unload Completed" (von Hand entnommen);
+  * neues Blatt **Ablauf Problemlots**: Schritt fuer Schritt, was die Anlage mit dem Problemlos gemacht hat.
+* Weiterfahrversuche: wird der Schritt am Ende durch ein Rezept ohne die Chemie ersetzt (suisen = nur spuelen),
+  steht im Ergebnis "... nicht fertig - zuletzt nur suisen gefahren (ohne HCl)" statt "weitergefahren".
+* Ohne Ereignislog geht alles wie bisher; Datum 1969 und Chemie-Pruefung wirken auch dann.
 
 ## Neu in 0.12.1 (24.11.2026): Laden nur bei freier Anlage werten
 Hinweis Thomas 24.11.: Ist die Anlage beschaeftigt, wartet auch das Laden. Das ist kein Verschleiss.
