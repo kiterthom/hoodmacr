@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 # 0.9.4: openpyxl liegt im Ordner vendor bei (Firmenrechner ohne Internet/pip); ein installiertes hat Vorrang.
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor"))
 
-VERSION = "0.13.0"
+VERSION = "0.13.1"
 
 # 0.10: Browser-Oberflaeche (dns821_web.py) setzt diese beiden; leer = wie bisher.
 AUSGABE = None        # fester Ausgabeordner statt "Auswertung" (Einstellungen)
@@ -1567,13 +1567,18 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
                                                         for b, e, a in getattr(r, "export_bad", [])) or None)
     if hsdir:
         lpt = lpt_ereignisse(hsdir, period[0], period[1])          # 0.12.0
+        st = port_stoerungen(hsdir, period[0], period[1])          # 0.13.0
         if lpt:
             ws = wb["Abgleich"]
             ws.append(["Be-/Entladen (Blaetter Be-Entladen, Trend)", "%d Vorgaenge, %d laenger als ueblich" % (
                 len(lpt), sum(1 for e in lpt if e["warn"]))])
             for row in lpt_uebersicht(lpt):
                 ws.append(list(row))
-            lpt_blaetter(wb, lpt, alarms, period[0], period[1])
+            lpt_blaetter(wb, lpt, alarms, period[0], period[1], st)
+        if st:
+            for row in port_stoer_uebersicht(st):
+                wb["Abgleich"].append(list(row))
+            port_stoer_blatt(wb, st)
         bad_blaetter(wb, read_bad(hsdir, period[0], period[1]))
     wb.active = 0
     wb.save(out)
@@ -2488,14 +2493,20 @@ def write_h_xlsx(out, eq, h, von, bis):
     ws.column_dimensions["B"].width = 100
     for c in ws["A"]:
         c.font = bold
-    lpt = lpt_ereignisse(h["dir"], von, bis)          # 0.12.0
-    if lpt:
+    lpt = lpt_ereignisse(h["dir"], von, bis, [(r.wet_start, r.wet_end) for r in h["runs"]])  # 0.12.0
+    st = port_stoerungen(h["dir"], von, bis)          # 0.13.0
+    if lpt or st:
         ws.append(["", ""])
+    if lpt:
         ws.append(["Be-/Entladen (Blaetter Be-Entladen, Trend)", "%d Vorgaenge, %d laenger als ueblich" % (
             len(lpt), sum(1 for e in lpt if e["warn"]))])
         for row in lpt_uebersicht(lpt):
             ws.append(list(row))
-        lpt_blaetter(wb, lpt, h["alarms"], von, bis)
+        lpt_blaetter(wb, lpt, h["alarms"], von, bis, st)
+    if st:
+        for row in port_stoer_uebersicht(st):
+            ws.append(list(row))
+        port_stoer_blatt(wb, st)
     bad_blaetter(wb, read_bad(h["dir"], von, bis))
     wb.save(out)
 
@@ -2562,7 +2573,18 @@ LPT_PAARE = [   # (Vorgang, Start-Regex, Ende-Regex, max. Sekunden); Gruppe "p" 
     ("Entladen Anforderung bis fertig", r"CEID=3001, port=(?P<p>\d) - Unloading request",
      r"CEID=3101, port=(?P<p>\d) - Unload complete", 900),
 ]
-_LPT_RE = [(a, re.compile(x), re.compile(y), mx) for a, x, y, mx in LPT_PAARE]
+# 0.13.0 (Daten 08.-20.08.2021 HDXN2/HDXU2, aeltere H-Server-Software, wie heute HDXU3): kein "Loading lot from
+# port", dafuer "-SN: Beginning LPTaction load/unload" -> "-SN: Received event SMIF Loading/Unloading Complete"
+# (= Mechanik, HDXN2 Laden 62-65 s, Entladen 59-62 s) und Pod verriegeln ueber CEID 9001 -> 9011.
+# Gibt es im Zeitraum die neuen Zeilen, zaehlen nur diese (keine Doppelzaehlung).
+LPT_PAARE_ALT = [
+    ("Laden", r"-S(?P<p>\d): Beginning LPTaction load", r"-S(?P<p>\d): Received event SMIF Loading Complete", 900),
+    ("Entladen", r"-S(?P<p>\d): Beginning LPTaction unload", r"-S(?P<p>\d): Received event SMIF Unloading Complete",
+     900),
+    ("Pod verriegeln", r"CEID=9001, port=(?P<p>\d) - Pod placed", r"CEID=9011, port=(?P<p>\d) - Pod locked", 120),
+]
+_LPT_RE = ([(a, re.compile(x), re.compile(y), mx, False) for a, x, y, mx in LPT_PAARE]
+           + [(a, re.compile(x), re.compile(y), mx, True) for a, x, y, mx in LPT_PAARE_ALT])
 LPT_WARN_S = {"Pod verriegeln": 5, "Pod entriegeln": 5}     # sonst 10 s
 LPT_WARN_STANDARD = 10
 LPT_MIN_N = 5
@@ -2572,8 +2594,9 @@ LPT_OHNE_WARN = {"Laden Anforderung bis fertig", "Entladen Anforderung bis ferti
                  "Laden inkl. Warten auf Anlage", "Entladen inkl. Warten auf Anlage"}
 
 
-def lpt_ereignisse(hsdir, von=None, bis=None):
-    """[dict(art, port, los, t0, t1, s)] aus den .log-Dateien (ein Tag davor mitlesen, Vorgaenge ueber Mitternacht)."""
+def lpt_ereignisse(hsdir, von=None, bis=None, nass_runs=None):
+    """[dict(art, port, los, t0, t1, s)] aus den .log-Dateien (ein Tag davor mitlesen, Vorgaenge ueber Mitternacht).
+    nass_runs (0.13.0): [(Nass Beginn, Ende)] aus den Laeufen, falls das .log keine "Batch processing"-Zeilen hat."""
     out = []
     if not hsdir or not os.path.isdir(hsdir):
         return out
@@ -2600,17 +2623,24 @@ def lpt_ereignisse(hsdir, von=None, bis=None):
                 if "port" not in line.lower() and "-S" not in line:
                     continue
                 t = day + dt.timedelta(hours=int(mt[1]), minutes=int(mt[2]), seconds=int(mt[3]))
-                for art, a, b, mx in _LPT_RE:
+                for art, a, b, mx, alt in _LPT_RE:
                     m = a.search(txt)
                     if m:
-                        offen[(art, m["p"])] = (t, m.groupdict().get("l"))
+                        offen[(art, m["p"], alt)] = (t, m.groupdict().get("l"))
                         continue
                     m = b.search(txt)
-                    if m and (art, m["p"]) in offen:
-                        t0, los = offen.pop((art, m["p"]))
+                    if m and (art, m["p"], alt) in offen:
+                        t0, los = offen.pop((art, m["p"], alt))
                         s = (t - t0).total_seconds()
                         if 0 <= s <= mx and (not von or t0 >= von) and (not bis or t0 < bis):
-                            out.append(dict(art=art, port=m["p"], los=los or m.groupdict().get("l"), t0=t0, t1=t, s=s))
+                            out.append(dict(art=art, port=m["p"], los=los or m.groupdict().get("l"), t0=t0, t1=t, s=s,
+                                            alt=alt))
+    neu = {e["art"] for e in out if not e["alt"]}       # 0.13.0: neue Zeilen vorhanden -> alte nicht zaehlen
+    out = [e for e in out if not (e["alt"] and e["art"] in neu)]
+    if any(e["alt"] and not e["los"] for e in out):
+        _lpt_lose_aus_lot(hsdir, out, von, bis)
+    if not nass and not nass_offen and nass_runs:       # 0.13.0: altes .log ohne Batch-Zeilen
+        nass = [(a, b) for a, b in nass_runs if a]
     # HDXU4/5: "Laden"/"Entladen" enthalten das Warten auf die Anlage (Interlock-Lampe, Taster) -> umbenennen,
     # die Mechanik ist "SMIF laden"/"SMIF entladen"
     if any(e["art"] in ("SMIF laden", "SMIF entladen") for e in out):
@@ -2650,7 +2680,158 @@ def lpt_ereignisse(hsdir, von=None, bis=None):
     return out
 
 
-def lpt_blaetter(wb, evs, alarme, von, bis):
+def _lpt_lose_aus_lot(hsdir, evs, von, bis):
+    """0.13.0: Los zu alten Lade-/Entladevorgaengen aus der .lot ("SMIF Loading complete port=XX-SN  lot=NNN",
+    an S3/S4 = Los ist im Entlade-Pod)."""
+    lot = defaultdict(list)
+    for tag, fn in sorted(_hs_liste(hsdir, "lot").items()):
+        day = dt.datetime.strptime(tag, "%y%m%d")
+        if (von and day < von - dt.timedelta(days=1)) or (bis and day >= bis):
+            continue
+        with _hs_open(os.path.join(hsdir, fn)) as f:
+            for line in f:
+                m = re.match(r"(\d\d):(\d\d):(\d\d) SMIF Loading complete port=\S+-S(\d)\s+lot=(\d+)", line)
+                if m:
+                    lot[m[4]].append((day + dt.timedelta(hours=int(m[1]), minutes=int(m[2]), seconds=int(m[3])), m[5]))
+    for e in evs:
+        if e["alt"] and not e["los"] and e["art"] in ("Laden", "Entladen"):
+            k = [(abs((t - e["t1"]).total_seconds()), l) for t, l in lot.get(e["port"], ())]
+            k = [x for x in k if x[0] <= 15]
+            if k:
+                e["los"] = min(k)[1]
+
+
+# 0.13.0 (Lessons Learned, Thomas 01.12.: Beladeprobleme HDXN1 2017, HDXN2 2018, HDXU2 2021): Probleme am Port
+# meldet oft nur die Automatisierung (Host), nicht die Anlage -> kein TOOL ALARM, also bisher unsichtbar:
+#   "ERROR: <Run-ID> Unload nicht moeglich! Bitte Pod platzieren und retry druecken!"  (kein leerer Pod an S3/S4)
+#   "ERROR: <Run-ID> PodLock war noch nicht ok! Bitte retry druecken!"
+#   "ERROR: <Run-ID> invalid tool port position/status ..."   (Host und Anlage sind sich ueber den Port uneins)
+#   "<Run-ID> Operator chose to retry",  "Manually unlocking HDXN2-S1..." (Pod von Hand entriegelt)
+# Run-ID = yymmddhhmmss + Los 1. Meldungen mit weniger als PORT_LUECKE_S Abstand = ein Port-Stoerfall.
+PORT_LUECKE_S = 120
+_PORT_ERR = re.compile(r"ERROR: (\d{12})(\S*) (.*)")
+_PORT_RETRY = re.compile(r"(\d{12})(\S*) Operator chose to retry")
+_PORT_MAN = re.compile(r"Manually unlocking \S+-S(\d)")
+_PORT_S = re.compile(r"-S(\d): ")
+# neuere H-Server-Software (2026): "HDXU2-S3: ERROR: Accepting only empty pods at port 3. Unlocking...",
+# "HDXU2-S4: SmartTag error"
+_PORT_ERR_NEU = re.compile(r"-S(\d): (?:ERROR: (.*)|(SmartTag error.*))")
+
+
+def _port_text(t):
+    t = t.strip().rstrip("!").strip()
+    for k in ("Unload nicht moeglich", "PodLock war noch nicht ok", "invalid tool port position",
+              "invalid tool port status", "transaction aborted", "Accepting only empty pods", "SmartTag error"):
+        if t.startswith(k):
+            return k
+    return t[:60]
+
+
+def port_stoerungen(hsdir, von=None, bis=None):
+    """[dict(t0, t1, ports, lose, meldungen Counter, retries, manuell set)] je Port-Stoerfall."""
+    zeilen = []         # (t, art, port, los, text)
+    if not hsdir or not os.path.isdir(hsdir):
+        return []
+    for tag, fn in sorted(_hs_liste(hsdir, "log").items()):
+        day = dt.datetime.strptime(tag, "%y%m%d")
+        if (von and day < von) or (bis and day >= bis):
+            continue
+        warte = []      # ERROR ohne Port: Port aus der naechsten "-SN:"-Zeile innerhalb 2 s
+        with _hs_open(os.path.join(hsdir, fn)) as f:
+            for line in f:
+                mt = re.match(r"(\d\d):(\d\d):(\d\d): (.*)", line)
+                if not mt:
+                    continue
+                t = day + dt.timedelta(hours=int(mt[1]), minutes=int(mt[2]), seconds=int(mt[3]))
+                txt = mt[4]
+                ms = _PORT_S.search(txt)
+                if ms and warte:
+                    for z in warte:
+                        if (t - z[0]).total_seconds() <= 2 and z[2] is None:
+                            z[2] = ms[1]
+                    warte = [z for z in warte if z[2] is None and (t - z[0]).total_seconds() <= 2]
+                m = _PORT_ERR.match(txt)
+                if m:
+                    z = [t, "Fehler", None, m[2] if m[2].isdigit() else None, _port_text(m[3])]
+                    zeilen.append(z)
+                    warte.append(z)
+                    continue
+                m = _PORT_ERR_NEU.search(txt)
+                if m:
+                    zeilen.append([t, "Fehler", m[1], None, _port_text(m[2] or m[3])])
+                    continue
+                m = _PORT_RETRY.match(txt)
+                if m:
+                    zeilen.append([t, "retry", None, m[2] if m[2].isdigit() else None, ""])
+                    continue
+                m = _PORT_MAN.search(txt)
+                if m:
+                    zeilen.append([t, "manuell", m[1], None, ""])
+    out, cur = [], None
+    for t, art, port, los, text in sorted(zeilen, key=lambda z: z[0]):
+        if cur is None or (t - cur["t1"]).total_seconds() > PORT_LUECKE_S:
+            cur = dict(t0=t, t1=t, ports=set(), lose=[], meldungen=Counter(), retries=0, manuell=set())
+            out.append(cur)
+        cur["t1"] = t
+        if port:
+            cur["ports"].add(port)
+        if los and los not in cur["lose"]:
+            cur["lose"].append(los)
+        if art == "Fehler":
+            cur["meldungen"][text] += 1
+        elif art == "retry":
+            cur["retries"] += 1
+        else:
+            cur["manuell"].add(port)
+    for e in out:
+        e["art"] = ("Host-Fehler am Port" if e["meldungen"] else "Pod von Hand entriegelt")
+    return out
+
+
+def port_stoer_blatt(wb, st):
+    from openpyxl.styles import Font, PatternFill
+    if not st:
+        return
+    bold = Font(bold=True)
+    orange = PatternFill("solid", fgColor="FFD8A8")
+    ws = wb.create_sheet("Port-Stoerungen")
+    ws.append(["Beginn", "Ende", "Dauer s", "Art", "Ports", "Los (Run)", "Meldungen", "retry gedrueckt",
+               "von Hand entriegelt"])
+    for c in ws[1]:
+        c.font = bold
+    for e in st:
+        ws.append([e["t0"], e["t1"], int((e["t1"] - e["t0"]).total_seconds()), e["art"],
+                   ", ".join("S%s" % p for p in sorted(e["ports"])) or None, ", ".join(e["lose"]) or None,
+                   "; ".join("%s x%d" % kv if kv[1] > 1 else kv[0] for kv in e["meldungen"].most_common()) or None,
+                   e["retries"] or None, ", ".join("S%s" % p for p in sorted(e["manuell"])) or None])
+        if e["meldungen"] and (e["retries"] >= 5 or (e["t1"] - e["t0"]).total_seconds() >= 60):
+            for c in ws[ws.max_row]:
+                c.fill = orange
+    for row in ws.iter_rows(min_row=2, max_col=2):
+        for c in row:
+            c.number_format = "DD.MM.YY hh:mm:ss"
+    for col, w in zip("ABCDEFGHI", (18, 18, 8, 24, 10, 12, 60, 8, 10)):
+        ws.column_dimensions[col].width = w
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+
+
+def port_stoer_uebersicht(st):
+    h = [e for e in st if e["meldungen"]]
+    m = Counter()
+    for e in h:
+        for k in e["meldungen"]:
+            m[k] += 1
+    rows = [("Port-Stoerungen (Blatt Port-Stoerungen)", "%d Host-Fehler am Port (%d mit 5+ retry oder >= 1 min), "
+             "%d x Pod nur von Hand entriegelt" % (len(h), sum(1 for e in h if e["retries"] >= 5 or
+                                                           (e["t1"] - e["t0"]).total_seconds() >= 60),
+                                                  len(st) - len(h)))]
+    for k, n in m.most_common():
+        rows.append(("  " + k, "%d Stoerfaelle" % n))
+    return rows
+
+
+def lpt_blaetter(wb, evs, alarme, von, bis, stoer=()):
     """Blaetter 'Be-Entladen' (jeder Vorgang) und 'Be-Entladen Trend' (je Tag Median je Vorgang/Port + Alarme)."""
     from openpyxl.chart import LineChart, Reference
     from openpyxl.styles import Font, PatternFill
@@ -2660,20 +2841,23 @@ def lpt_blaetter(wb, evs, alarme, von, bis):
     orange = PatternFill("solid", fgColor="FFD8A8")
     ws = wb.create_sheet("Be-Entladen")
     ws.append(["Beginn", "Ende", "Vorgang", "Port", "Los", "Sekunden", "ueblich", "ueber ueblich", "Hinweis",
-               "Anlage beschaeftigt"])
+               "Anlage beschaeftigt", "Port-Stoerung (Host) dabei"])
     for c in ws[1]:
         c.font = bold
     for e in evs:
         ws.append([e["t0"], e["t1"], e["art"], int(e["port"]), int(e["los"]) if e["los"] else None, e["s"],
                    e["ueblich"], round(e["s"] - e["ueblich"]) if e["ueblich"] is not None else None,
-                   "laenger als ueblich" if e["warn"] else None, e["belegt"]])
+                   "laenger als ueblich" if e["warn"] else None, e["belegt"],
+                   next(("; ".join(k for k in p["meldungen"]) for p in stoer if p["meldungen"] and
+                         p["t0"] <= e["t1"] and p["t1"] >= e["t0"] and (not p["ports"] or e["port"] in p["ports"])),
+                        None) if e["warn"] else None])
         if e["warn"]:
             for c in ws[ws.max_row]:
                 c.fill = orange
     for row in ws.iter_rows(min_row=2, max_col=2):
         for c in row:
             c.number_format = "DD.MM.YY hh:mm:ss"
-    for col, w in zip("ABCDEFGHIJ", (18, 18, 28, 6, 10, 10, 9, 13, 20, 40)):
+    for col, w in zip("ABCDEFGHIJK", (18, 18, 28, 6, 10, 10, 9, 13, 20, 40, 40)):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = ws.dimensions
@@ -2693,18 +2877,20 @@ def lpt_blaetter(wb, evs, alarme, von, bis):
         if e["warn"]:
             warn[e["t0"].date()] += 1
     al = Counter(a.on.date() for a in alarme if a.on and von <= a.on < bis and kategorie(a.text) == "Be-/Entladung")
+    ps = Counter(e["t0"].date() for e in stoer if e["meldungen"])        # 0.13.0
     ws = wb.create_sheet("Be-Entladen Trend")
     ws.append(["Tag"] + ["%s%s P%s (Median s)" % (k[0], " (Anlage frei)" if k[0] == "Laden" else "", k[1])
-                         for k in keys] + ["laenger als ueblich", "Be-/Entladealarme"])
+                         for k in keys] + ["laenger als ueblich", "Be-/Entladealarme",
+                                                     "Port-Stoerungen (Host)"])
     for c in ws[1]:
         c.font = bold
     for d in tage:
         ws.append([d] + [round(statistics.median(tab[(d,) + k]), 1) if tab.get((d,) + k) else None for k in keys]
-                  + [warn.get(d, 0), al.get(d, 0)])
+                  + [warn.get(d, 0), al.get(d, 0), ps.get(d, 0)])
     for c in ws["A"][1:]:
         c.number_format = "DD.MM.YY"
     ws.column_dimensions["A"].width = 10
-    for i in range(2, len(keys) + 4):
+    for i in range(2, len(keys) + 5):
         ws.column_dimensions[_spalte(i)].width = 14
     ws.freeze_panes = "B2"
     n = len(tage) + 1

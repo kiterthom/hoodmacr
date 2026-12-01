@@ -1,7 +1,7 @@
-# DNS821 0.13.0
+# DNS821 0.13.1
 
 ## So geht es (kurz)
-1. ZIP **entpacken** (Rechtsklick auf DNS821-0.13.0.zip > Alle extrahieren). Nicht im ZIP doppelklicken.
+1. ZIP **entpacken** (Rechtsklick auf DNS821-0.13.1.zip > Alle extrahieren). Nicht im ZIP doppelklicken.
 2. Im entpackten Ordner **DNS821.bat** doppelklicken. Ein schwarzes Fenster geht auf und der Browser zeigt
    die Bedienung (gleich aufgebaut wie makro3). Das schwarze Fenster offen lassen, solange man auswertet.
 3. Links die **Anlage** anklicken (HDXU1 ... HDXN2 oder "alle"). Darunter steht, fuer welche Tage es
@@ -284,6 +284,10 @@ Gilt fuer die H-Server-Auswertung und fuer die Auswertung mit Diskette (wenn H-S
   | HDXN2 | 59 / 61 | 56 / 57 | 6 | 40 |
   HDXU1/2 streuen deutlich mehr als die anderen (HDXU1 Laden Port 1 bis 254 s, an jedem Tag 1-9 Mal ueber 80 s).
 
+## Neu in 0.13.1 (01.12.2026): beide 0.13.0 zusammengefuehrt
+Am 01.12. entstanden zwei Fassungen 0.13.0. 0.13.1 enthaelt beide: Lose ohne Chemie (Ereignislog, Datum 1969)
+und alte H-Server-Logs/Port-Stoerungen (Be-/Entladen).
+
 ## Neu in 0.13.0 (01.12.2026): Lose ohne Chemie erkennen (HDXU5 28.11., kein HCl)
 Anlass: HDXU5 am 28.11.2026, ONB1 "chemical level lower error" mitten im HCl-Schritt. Lose 6325312/6325310
 bekamen HCl nur angefangen (4 Versuche je ca. 2-3 min, dann nur gespuelt), 6331833/6309537 bekamen SC1 nur
@@ -328,3 +332,33 @@ Hinweis Thomas 24.11.: Ist die Anlage beschaeftigt, wartet auch das Laden. Das i
   | HDXN1 | 2 (4) | 92 / 0 | 62 / 0 |
   | HDXN2 | 40 (40) | 115 / 1 | 78 / 1 |
   HDXN ist fast immer beschaeftigt, deshalb wenige freie Ladevorgaenge. Es laedt aber stets in 59-60 s.
+
+## Neu in 0.13.0b (01.12.2026): alte H-Server-Logs und Port-Stoerungen
+Anlass: Lessons-Learned-Sammlung DNS_Belade (Thomas 01.12.): HDXN1 24.02.2017 (Unload nicht moeglich,
+Pods von Hand entriegelt, Lose vertauscht), HDXN2 29.06.2018 (Logout-Probleme), Lot 2x gefahren (2013),
+dazu H-Server-Rohlogs HDXN2 und HDXU2 vom 08.-20.08.2021.
+
+* **Aeltere H-Server-Logs** (2021, heute noch HDXU3): dort gibt es kein "Loading lot from port". 0.13.0 nimmt
+  dann "-SN: Beginning LPTaction load/unload" bis "Received event SMIF Loading/Unloading Complete" als
+  **Laden/Entladen** und CEID 9001 -> 9011 als **Pod verriegeln**. Das Los kommt aus der .lot.
+  "Anlage beschaeftigt" kommt dort aus den Laeufen (Nass Beginn bis Logout).
+  Bei neuen Logs aendert sich nichts (geprueft mit HDXU2 15.-22.10.2026: Blatt Be-Entladen Zelle fuer Zelle gleich).
+* **Neues Blatt Port-Stoerungen**: Meldungen der Automatisierung (Host) am Port, die keine Anlagen-Alarme sind
+  und bisher nirgends auftauchten:
+  * alt: "Unload nicht moeglich! Bitte Pod platzieren", "PodLock war noch nicht ok", "invalid tool port
+    position/status", "Operator chose to retry", "Manually unlocking ...-SN" (Pod von Hand entriegelt)
+  * neu: "-SN: ERROR: Accepting only empty pods", "-SN: SmartTag error"
+  Meldungen mit weniger als 2 min Abstand = ein Stoerfall (Beginn, Ende, Ports, Los, Meldungen, wie oft retry).
+  Orange = 5 oder mehr retry oder 1 min und laenger.
+* Blatt Be-Entladen: neue Spalte **Port-Stoerung (Host) dabei** bei jedem orangen Vorgang. Trend: Spalte
+  "Port-Stoerungen (Host)" je Tag.
+* Ergebnis 08.-20.08.2021:
+  | | HDXN2 | HDXU2 |
+  |---|---|---|
+  | Laden ueblich P1/P2 (frei) | 65 / 63 s | 67 / 72 s |
+  | Entladen ueblich P3/P4 | 59 / 62 s | 62 / 68 s |
+  | Pod verriegeln | 6 s | 9-10 s |
+  | Entladen laenger als ueblich | 23, alle mit Port-Stoerung | 22, davon 18 mit Port-Stoerung |
+  | Port-Stoerungen (Host) | 25 (+44x nur von Hand entriegelt) | 22 (+17x) |
+  Die langen Entladungen (bis 13 min) sind fast alle "Unload nicht moeglich": es stand kein leerer Pod an S3/S4.
+  Das ist Warten auf den Bediener, nicht Mechanik.
