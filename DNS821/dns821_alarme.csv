@@ -1,0 +1,580 @@
+Code;ALID;Text;FabView
+MZ02;1297756210;Air pressure error;4
+MZ0T;1297756244;All cover interlock defeated;5
+MZ4R;1297757266;Auto Running;5
+MZ0Q;1297756241;Can not defeat cover interlock;5
+F53I;1177891657;CCL  bath chemical level lower error;4
+F53H;1177891656;CCL  bath chemical level upper error;4
+F53M;1177891661;CCL  bath heater opened;4
+F53L;1177891660;CCL  bath heater overheat alarm;4
+F53J;1177891658;CCL  bath high temperature error;4
+F53K;1177891659;CCL  bath low temperature error;4
+F53P;1177891664;CCL  bath temp. stability time-out error;4
+F53F;1177891654;CCL  DC power error;6
+F53O;1177891663;CCL  D-sonic alarm;4
+F53U;1177891669;CCL  home return impossible;6
+F53T;1177891668;CCL  home return time-out error;6
+F53R;1177891666;CCL  leak sensor error;4
+F53Q;1177891665;CCL  leakage error;4
+F53S;1177891667;CCL  level sensor error;4
+F53G;1177891655;CCL  module disconnecting;5
+F53N;1177891662;CCL  module main breaker trip;4
+F53X;1177891672;CCL  process interrupt lot;6
+F53E;1177891653;CCL cover open/close sensor error;6
+F53D;1177891652;CCL cover open/close time-out err.;6
+F53C;1177891651;CCL lifter  AD71 battery error;5
+F536;1177891638;CCL lifter down overrun error;6
+F535;1177891637;CCL lifter up overrun error;6
+F539;1177891641;CCL lifter up/down driver error;6
+F538;1177891640;CCL lifter up/down positioning error;6
+F53B;1177891650;CCL lifter up/down retry time-out error;6
+F53A;1177891649;CCL lifter up/down sensor error;6
+F537;1177891639;CCL lifter up/down time-out error;6
+F53V;1177891670;CCL1  carrier sensor error;6
+F53W;1177891671;CCL2  carrier sensor error;6
+D100;1144074288;CH1 Average concentration high error;4
+D101;1144074289;CH1 Average concentration low error;4
+D102;1144074290;CH1 Concentration high error;4
+D103;1144074291;CH1 Concentration low error;4
+D10C;1144074307;CH1 Correction time error;4
+D108;1144074296;CH1 Correction value H-high error;4
+D106;1144074294;CH1 Correction value high error;4
+D109;1144074297;CH1 Correction value L-low error;4
+D107;1144074295;CH1 Correction value low error;4
+D10A;1144074305;CH1 High temperature error;4
+D105;1144074293;CH1 Light intensity lower error;4
+D104;1144074292;CH1 Light intensity upper error;4
+D10B;1144074306;CH1 Low temperature error;4
+D200;1144139824;CH2 Average concentration high error;4
+D201;1144139825;CH2 Average concentration low error;4
+D202;1144139826;CH2 Concentration high error;4
+D203;1144139827;CH2 Concentration low error;4
+D20C;1144139843;CH2 Correction time error;4
+D208;1144139832;CH2 Correction value H-high error;4
+D206;1144139830;CH2 Correction value high error;4
+D209;1144139833;CH2 Correction value L-low error;4
+D207;1144139831;CH2 Correction value low error;4
+D20A;1144139841;CH2 High temperature error;4
+D205;1144139829;CH2 Light intensity lower error;4
+D204;1144139828;CH2 Light intensity upper error;4
+D20B;1144139842;CH2 Low temperature error;4
+ZZ06;1515860022;Chemical exchange reservation cancel;3
+MZ12;1297756466;Chemical section maintenance cover open;4
+MZ0M;1297756237;Chuck error defeat;5
+D612;1144402226;Concentration Monitor error;4
+D610;1144402224;ConcMonitor Communication error;4
+MZ0F;1297756230;CPU1 battery error;5
+MZ0A;1297756225;CPU1 DC power error;4
+MZ0B;1297756226;CPU1 remote I/O error;2
+MZ17;1297756471;CPU2  battery error;5
+MZ15;1297756469;CPU2  DC power error;6
+MZ16;1297756470;CPU2  remote I/O error;2
+MZ0D;1297756228;CPU2 link error;2
+MZ0E;1297756229;CPU3 link error;2
+X10X;1479618648;CSB acid piping section door open;4
+X10Y;1479618649;CSB alkali piping section door open;4
+MZ0Z;1297756250;CSB leak sensor error;4
+MZ0Y;1297756249;CSB leakage error;4
+X10S;1479618643;CSB1 chemical demand time-out error;4
+X10V;1479618646;CSB1 chemical flow rate error;4
+X10W;1479618647;CSB1 chemical flow sensor error;4
+X10R;1479618642;CSB1 chemical level lower error;4
+X10Q;1479618641;CSB1 chemical level upper error;4
+X10T;1479618644;CSB1 maintenance door open;4
+X10U;1479618645;CSB1 module disconnecting;5
+X20S;1479684179;CSB2 chemical demand time-out error;4
+X20V;1479684182;CSB2 chemical flow rate error;4
+X20W;1479684183;CSB2 chemical flow sensor error;4
+X20R;1479684178;CSB2 chemical level lower error;4
+X20Q;1479684177;CSB2 chemical level upper error;4
+X20T;1479684180;CSB2 maintenance door open;4
+X20U;1479684181;CSB2 module disconnecting;5
+X30S;1479749715;CSB3 chemical demand time-out error;4
+X30V;1479749718;CSB3 chemical flow rate error;4
+X30W;1479749719;CSB3 chemical flow sensor error;4
+X30R;1479749714;CSB3 chemical level lower error;4
+X30Q;1479749713;CSB3 chemical level upper error;4
+X30T;1479749716;CSB3 maintenance door open;4
+X30U;1479749717;CSB3 module disconnecting;5
+X40S;1479815251;CSB4 chemical demand time-out error;4
+X40V;1479815254;CSB4 chemical flow rate error;4
+X40W;1479815255;CSB4 chemical flow sensor error;4
+X40R;1479815250;CSB4 chemical level lower error;4
+X40Q;1479815249;CSB4 chemical level upper error;4
+X40T;1479815252;CSB4 maintenance door open;4
+X40U;1479815253;CSB4 module disconnecting;5
+X50S;1479880787;CSB5 chemical demand time-out error;4
+X50V;1479880790;CSB5 chemical flow rate error;4
+X50W;1479880791;CSB5 chemical flow sensor error;4
+X50R;1479880786;CSB5 chemical level lower error;4
+X50Q;1479880785;CSB5 chemical level upper error;4
+X50T;1479880788;CSB5 maintenance door open;4
+X50U;1479880789;CSB5 module disconnecting;5
+MZ4B;1297757250;CSS H2O2 demand emergency stop;4
+MZ23;1297756723;CSS H2O2 demand error;4
+MZ4D;1297757252;CSS HCL demand emergency stop;4
+MZ25;1297756725;CSS HCL demand error;4
+MZ4C;1297757251;CSS HF demand emergency stop;4
+MZ24;1297756724;CSS HF demand error;4
+MZ4E;1297757253;CSS IPA demand emergency stop;4
+MZ26;1297756726;CSS IPA demand error;4
+MZ4A;1297757249;CSS NH4OH demand emergency stop;4
+MZ22;1297756722;CSS NH4OH demand error;4
+F10R;1177628754;CTC  home return impossible;6
+F10Q;1177628753;CTC  home return time-out error;6
+F10D;1177628740;CTC alignment1 up/down sensor error;6
+F10C;1177628739;CTC alignment1 up/down time-out err.;6
+F10F;1177628742;CTC alignment2 up/down sensor error;6
+F10E;1177628741;CTC alignment2 up/down time-out err.;6
+F10B;1177628738;CTC inner guide up/down sensor error;6
+F10A;1177628737;CTC inner guide up/down time-out err.;6
+F107;1177628727;CTC lifter  AD71 battery error;5
+F100;1177628720;CTC lifter down overrun error;6
+F101;1177628721;CTC lifter up overrun error;6
+F104;1177628724;CTC lifter up/down driver error;6
+F103;1177628723;CTC lifter up/down positioning error;6
+F106;1177628726;CTC lifter up/down retry time-out error;6
+F105;1177628725;CTC lifter up/down sensor error;6
+F102;1177628722;CTC lifter up/down time-out error;6
+F109;1177628729;CTC stage right/left sensor error;6
+F108;1177628728;CTC stage right/left time-out err.;6
+F10K;1177628747;CTC table1  carrier sensor error;6
+F10J;1177628746;CTC table1 carrier clamp sensor error;6
+F10I;1177628745;CTC table1 carrier clamp time-out err.;6
+F10H;1177628744;CTC table1 turn sensor error;6
+F10G;1177628743;CTC table1 turn time-out err.;6
+F10P;1177628752;CTC table2  carrier sensor error;6
+F10O;1177628751;CTC table2 carrier clamp sensor error;6
+F10N;1177628750;CTC table2 carrier clamp time-out err.;6
+F10M;1177628749;CTC table2 turn sensor error;6
+F10L;1177628748;CTC table2 turn time-out err.;6
+R21L;1379021132;CTR  chuck close durring home return;6
+R21K;1379021131;CTR  home return impossible;6
+R21J;1379021130;CTR  home return time-out error;6
+R21M;1379021133;CTR chuck gripping error;6
+R21O;1379021135;CTR chuck open/close sensor error;6
+R21N;1379021134;CTR chuck open/close time-out err.;6
+R215;1379021109;CTR down overrun error;6
+R21C;1379021123;CTR left overrun error;6
+R21B;1379021122;CTR right overrun error;6
+R21I;1379021129;CTR right/left AD71 battery error;5
+R21F;1379021126;CTR right/left driver error;6
+R21E;1379021125;CTR right/left positioning error;6
+R21H;1379021128;CTR right/left retry time-out error;6
+R21G;1379021127;CTR right/left sensor error;6
+R21D;1379021124;CTR right/left time-out error;6
+R210;1379021104;CTR rotate driver error;6
+R20W;1379020887;CTR rotate left overrun error;6
+R20Z;1379020890;CTR rotate positioning error;6
+R212;1379021106;CTR rotate retry time-out error;6
+R20X;1379020888;CTR rotate right overrun error;6
+R211;1379021105;CTR rotate sensor error;6
+R20Y;1379020889;CTR rotate time-out error;6
+R213;1379021107;CTR rotate/up_down AD71 battery error;5
+R214;1379021108;CTR up overrun error;6
+R218;1379021112;CTR up/down driver error;6
+R217;1379021111;CTR up/down positioning error;6
+R21A;1379021121;CTR up/down retry time-out error;6
+R219;1379021113;CTR up/down sensor error;6
+R216;1379021110;CTR up/down time-out error;6
+ZZ03;1515860019;Disagreement of machine and scheduling;3
+ZZ01;1515860017;Equipment accessing fail;4
+MZ0C;1297756227;Ethernet communication error;3
+MZ03;1297756211;Exhaust pressure error;4
+MZ04;1297756212;Exhaust pressure warning;5
+MZ05;1297756213;FFU error;4
+MZ06;1297756214;FFU power turn off;4
+MZ13;1297756467;Fire detected;4
+MZ14;1297756468;Fire extinguisher trouble;4
+MZ0N;1297756238;Forced transfer;5
+MZ18;1297756472;Front  door open error;6
+MZ51;1297757489;Front  scheduler cycle pause request;4
+MZ1L;1297756492;H-DIW unit error(operation stop);4
+MZ1N;1297756494;H-DIW unit2 error(operation stop);4
+ZZ02;1515860018;Host communication error;4
+MZ0J;1297756234;Inspection mode;5
+L10K;1278292043;LFS1  AD71 battery error;5
+L111;1278292273;LFS1  fixed parameter error;6
+L10Z;1278292058;LFS1  home return impossible;6
+L10Y;1278292057;LFS1  home return time-out error;6
+L110;1278292272;LFS1  transfer command time-out err.;3
+L10V;1278292054;LFS1 CHB cover open/close sensor error;6
+L10U;1278292053;LFS1 CHB cover open/close time-out err.;6
+L10L;1278292044;LFS1 down overrun error;6
+L10D;1278292036;LFS1 left overrun error;6
+L10T;1278292052;LFS1 ONB cover open/close sensor error;6
+L10S;1278292051;LFS1 ONB cover open/close time-out err.;6
+L10E;1278292037;LFS1 right overrun error;6
+L10H;1278292040;LFS1 right/left driver error;6
+L10G;1278292039;LFS1 right/left positioning error;6
+L10J;1278292042;LFS1 right/left retry time-out error;6
+L10I;1278292041;LFS1 right/left sensor error;6
+L10F;1278292038;LFS1 right/left time-out error;6
+L10X;1278292056;LFS1 shutter open/close sensor error;6
+L10W;1278292055;LFS1 shutter open/close time-out err.;6
+L10M;1278292045;LFS1 up overrun error;6
+L10P;1278292048;LFS1 up/down driver error;6
+L10O;1278292047;LFS1 up/down positioning error;6
+L10R;1278292050;LFS1 up/down retry time-out error;6
+L10Q;1278292049;LFS1 up/down sensor error;6
+L10N;1278292046;LFS1 up/down time-out error;6
+L20K;1278357579;LFS2  AD71 battery error;5
+L211;1278357809;LFS2  fixed parameter error;6
+L20Z;1278357594;LFS2  home return impossible;6
+L20Y;1278357593;LFS2  home return time-out error;6
+L210;1278357808;LFS2  transfer command time-out err.;3
+L20V;1278357590;LFS2 CHB cover open/close sensor error;6
+L20U;1278357589;LFS2 CHB cover open/close time-out err.;6
+L20L;1278357580;LFS2 down overrun error;6
+L20D;1278357572;LFS2 left overrun error;6
+L20T;1278357588;LFS2 ONB cover open/close sensor error;6
+L20S;1278357587;LFS2 ONB cover open/close time-out err.;6
+L20E;1278357573;LFS2 right overrun error;6
+L20H;1278357576;LFS2 right/left driver error;6
+L20G;1278357575;LFS2 right/left positioning error;6
+L20J;1278357578;LFS2 right/left retry time-out error;6
+L20I;1278357577;LFS2 right/left sensor error;6
+L20F;1278357574;LFS2 right/left time-out error;6
+L20X;1278357592;LFS2 shutter open/close sensor error;6
+L20W;1278357591;LFS2 shutter open/close time-out err.;6
+L20M;1278357581;LFS2 up overrun error;6
+L20P;1278357584;LFS2 up/down driver error;6
+L20O;1278357583;LFS2 up/down positioning error;6
+L20R;1278357586;LFS2 up/down retry time-out error;6
+L20Q;1278357585;LFS2 up/down sensor error;6
+L20N;1278357582;LFS2 up/down time-out error;6
+MZ4K;1297757259;Lot load/unload  time-out err.;3
+MZ11;1297756465;LPD leak sensor error;4
+MZ10;1297756464;LPD leakage error;4
+MZ0V;1297756246;MAIN  leak sensor error;4
+MZ0U;1297756245;MAIN  leakage error;4
+MZ0O;1297756239;Maintenance mode;5
+MZ00;1297756208;N2 pressure error;4
+MZ01;1297756209;N2 purge pressure error;4
+MZ1S;1297756499;O3 unit concentration error;4
+MZ1P;1297756496;O3 unit error;4
+MZ1Q;1297756497;O3 unit stability time-out error;4
+MZ4S;1297757267;Parameter Forced Write;5
+MZ0R;1297756242;Password OK;6
+MZ0X;1297756248;Piping section leak sensor error;4
+MZ0W;1297756247;Piping section leakage error;4
+B23X;1110586200;POS2 AD71 battery error;5
+B22E;1110585925;POS2 bath chemical level lower error;4
+B24O;1110586447;POS2 bath cleaning time-out error;3
+B22G;1110585927;POS2 bath drain time-out error;4
+B238;1110586168;POS2 circulation pump alarm;4
+B239;1110586169;POS2 circulation pump sensor ignore;5
+B28D;1110587460;POS2 circulation pump warning;5
+B23Z;1110586202;POS2 cover open/close sensor error;6
+B23Y;1110586201;POS2 cover open/close time-out error;6
+B242;1110586418;POS2 cover up/down sensor error;6
+B241;1110586417;POS2 cover up/down time-out error;6
+B22L;1110585932;POS2 DIW flow sensor error;4
+B22N;1110585934;POS2 DIW low pressure error;4
+B22M;1110585933;POS2 DIW lower flow rate error;4
+B22K;1110585931;POS2 DIW lower flow rate error-process;4
+B24A;1110586433;POS2 DIW lower flow rate2 error-process;4
+B22J;1110585930;POS2 DIW upper flow rate error-process;4
+B249;1110586425;POS2 DIW upper flow rate2 error-process;4
+B248;1110586424;POS2 drain change error;4
+B22D;1110585924;POS2 drain error;4
+B247;1110586423;POS2 facilities preparation error;4
+B24F;1110586438;POS2 fixed parameter error;6
+B244;1110586420;POS2 home return impossible;5
+B243;1110586419;POS2 home return time-out error;6
+B23O;1110586191;POS2 IPA demand time-out error;4
+B23K;1110586187;POS2 IPA purge heater heat up T.O. error;4
+B23H;1110586184;POS2 IPA purge heater high temp. error;4
+B23I;1110586185;POS2 IPA purge heater low temp. error;4
+B23L;1110586188;POS2 IPA purge heater opened;4
+B23J;1110586186;POS2 IPA purge heater overheat alarm;4
+B234;1110586164;POS2 IPA tank heat up time-out error;4
+B235;1110586165;POS2 IPA tank heater opened;4
+B233;1110586163;POS2 IPA tank heater overheat alarm;4
+B231;1110586161;POS2 IPA tank high temperature error;4
+B230;1110586160;POS2 IPA tank IPA level lower error;4
+B22Z;1110585946;POS2 IPA tank IPA level upper error;4
+B22P;1110585936;POS2 IPA tank leak sensor error;4
+B22O;1110585935;POS2 IPA tank leakage error;4
+B232;1110586162;POS2 IPA tank low temperature error;4
+B23M;1110586189;POS2 IPA vaper leak;4
+B23N;1110586190;POS2 IPA vaper leak sensor failure;4
+B246;1110586422;POS2 IPA vapor exist.Drying required;5
+B22F;1110585926;POS2 level sensor error;4
+B23R;1110586194;POS2 lifter down overrun error;6
+B23Q;1110586193;POS2 lifter up overrun error;6
+B23W;1110586199;POS2 lifter up/down driver error;6
+B23V;1110586198;POS2 lifter up/down positioning error;6
+B23T;1110586196;POS2 lifter up/down retry time-out error;6
+B23U;1110586197;POS2 lifter up/down sensor error;6
+B23S;1110586195;POS2 lifter up/down time-out error;6
+B245;1110586421;POS2 module main breaker trip;4
+B23B;1110586178;POS2 N2 flow rate lower error;4
+B23A;1110586177;POS2 N2 flow rate upper error;4
+B23F;1110586182;POS2 N2 purge heater heat up T.O. error;4
+B23C;1110586179;POS2 N2 purge heater high temp. error;4
+B23D;1110586180;POS2 N2 purge heater low temp. error;4
+B23G;1110586183;POS2 N2 purge heater opened;4
+B23E;1110586181;POS2 N2 purge heater overheat alarm;4
+B236;1110586166;POS2 Pre-processing interrupt error;3
+B22V;1110585942;POS2 proc. bath press. sensor error;4
+B22U;1110585941;POS2 proc. bath vacuum release TO error;4
+B22T;1110585940;POS2 proc. bath vacuum time-out error;4
+B22W;1110585943;POS2 proc.bath press interlock ignore;5
+B237;1110586167;POS2 processing interrupt error;3
+B22X;1110585944;POS2 pump water flow rate lower error;4
+B240;1110586416;POS2 pump water flow rate upper error;4
+B22I;1110585929;POS2 resistibity recovery error(hf);4
+B22Y;1110585945;POS2 vacuum pump error;4
+B300;1110650928;POS3 chemical level lower error;4
+B34T;1110651988;POS3 Conc. monitor error ignore;4
+B30A;1110650945;POS3 DIW flow sensor error;4
+B30C;1110650947;POS3 DIW low pressure error;4
+B30B;1110650946;POS3 DIW lower flow rate error;4
+B309;1110650937;POS3 DIW lower flow rate error-process;4
+B30I;1110650953;POS3 DIW lower flow rate2 error-process;4
+B308;1110650936;POS3 DIW upper flow rate error-process;4
+B30H;1110650952;POS3 DIW upper flow rate2 error-process;4
+B30D;1110650948;POS3 drain change error;4
+B302;1110650930;POS3 D-sonic error;4
+B30N;1110650958;POS3 facilities preparation error;4
+B30K;1110650955;POS3 H-DIW lower flow rate error-process;4
+B34M;1110651981;POS3 H-DIW temperature error;4
+B30J;1110650954;POS3 H-DIW upper flow rate error-process;4
+B301;1110650929;POS3 level sensor error;4
+B30E;1110650949;POS3 module disconnecting;5
+B30M;1110650957;POS3 ozone lower flow rate error-process;4
+B30L;1110650956;POS3 ozone upper flow rate error-process;4
+B30O;1110650959;POS3 Pre-processing interrupt error;3
+B30P;1110650960;POS3 processing interrupt error;3
+B303;1110650931;POS3 protection bath lower error;4
+B307;1110650935;POS3 resistivity recovery error;4
+B305;1110650933;POS3 Temp. lower error;4
+B304;1110650932;POS3 Temp. upper error;4
+B40Q;1110716497;POS4 bath chemical level upper error;4
+B419;1110716729;POS4 bath chemical supply time-out error;4
+B41C;1110716739;POS4 bath cleaning time-out error;4
+B41A;1110716737;POS4 bath drain time-out error;4
+B410;1110716720;POS4 bath high temperature error;4
+B411;1110716721;POS4 bath low temperature error;4
+B41B;1110716738;POS4 bath temp. stability time-out error;4
+B44N;1110717518;POS4 chemical change time-out error;3
+B41Z;1110716762;POS4 chemical life expired;4
+B41I;1110716745;POS4 circulation pump alarm;4
+B41J;1110716746;POS4 circulation pump leak;4
+B41K;1110716747;POS4 circulation pump sensor ignore;5
+B44Y;1110717529;POS4 concentration error ignore;5
+B41F;1110716742;POS4 DIW demand time-out error;4
+B40X;1110716504;POS4 HF concentration error;4
+B426;1110716982;POS4 HF concentration H error;4
+B425;1110716981;POS4 HF concentration HH error;4
+B428;1110716984;POS4 HF concentration L error;4
+B427;1110716983;POS4 HF concentration LL error;4
+B40T;1110716500;POS4 HF flow rate error;4
+B40V;1110716502;POS4 inner bath chemical level lower err;4
+B44U;1110717525;POS4 lot processing unavailable;3
+B40W;1110716503;POS4 module disconnecting;4
+B41G;1110716743;POS4 module main breaker trip;4
+B40R;1110716498;POS4 outer bath chemical level lower err;4
+B415;1110716725;POS4 process time-out;4
+B41L;1110716748;POS4 thermoelectric controller alarm;4
+B500;1110782000;POS5 chemical level lower error;4
+B54T;1110783060;POS5 Conc. monitor error ignore;4
+B50A;1110782017;POS5 DIW flow sensor error;4
+B50C;1110782019;POS5 DIW low pressure error;4
+B50B;1110782018;POS5 DIW lower flow rate error;4
+B509;1110782009;POS5 DIW lower flow rate error-process;4
+B50I;1110782025;POS5 DIW lower flow rate2 error-process;4
+B508;1110782008;POS5 DIW upper flow rate error-process;4
+B50H;1110782024;POS5 DIW upper flow rate2 error-process;4
+B50D;1110782020;POS5 drain change error;4
+B502;1110782002;POS5 D-sonic error;4
+B50N;1110782030;POS5 facilities preparation error;4
+B50K;1110782027;POS5 H-DIW lower flow rate error-process;4
+B54M;1110783053;POS5 H-DIW temperature error;4
+B50J;1110782026;POS5 H-DIW upper flow rate error-process;4
+B501;1110782001;POS5 level sensor error;4
+B50E;1110782021;POS5 module disconnecting;5
+B50M;1110782029;POS5 ozone lower flow rate error-process;4
+B50L;1110782028;POS5 ozone upper flow rate error-process;4
+B50O;1110782031;POS5 Pre-processing interrupt error;3
+B50P;1110782032;POS5 processing interrupt error;3
+B503;1110782003;POS5 protection bath lower error;4
+B507;1110782007;POS5 resistivity recovery error;4
+B505;1110782005;POS5 Temp. lower error;4
+B504;1110782004;POS5 Temp. upper error;4
+B60Q;1110847569;POS6 bath chemical level upper error;4
+B619;1110847801;POS6 bath chemical supply time-out error;4
+B61C;1110847811;POS6 bath cleaning time-out error;4
+B61A;1110847809;POS6 bath drain time-out error;4
+B610;1110847792;POS6 bath high temperature error;4
+B611;1110847793;POS6 bath low temperature error;4
+B61B;1110847810;POS6 bath temp. stability time-out error;4
+B64N;1110848590;POS6 chemical change time-out error;3
+B61Z;1110847834;POS6 chemical life expired;4
+B61I;1110847817;POS6 circulation pump alarm;4
+B61J;1110847818;POS6 circulation pump leak;4
+B61K;1110847819;POS6 circulation pump sensor ignore;5
+B64Y;1110848601;POS6 concentration error ignore;5
+B61F;1110847814;POS6 DIW demand time-out error;4
+B60X;1110847576;POS6 HF concentration error;4
+B626;1110848054;POS6 HF concentration H error;4
+B625;1110848053;POS6 HF concentration HH error;4
+B628;1110848056;POS6 HF concentration L error;4
+B627;1110848055;POS6 HF concentration LL error;4
+B60T;1110847572;POS6 HF flow rate error;4
+B60V;1110847574;POS6 inner bath chemical level lower err;4
+B64U;1110848597;POS6 lot processing unavailable;3
+B60W;1110847575;POS6 module disconnecting;4
+B61G;1110847815;POS6 module main breaker trip;4
+B60R;1110847570;POS6 outer bath chemical level lower err;4
+B615;1110847797;POS6 process time-out;4
+B61L;1110847820;POS6 thermoelectric controller alarm;4
+MZ07;1297756215;Power interruption detected;2
+ZZ04;1515860020;Recipemanager initial error;4
+MZ0H;1297756232;Remote control box error;5
+MZ0G;1297756231;Robot power turn off;2
+MZ0S;1297756243;Robot section cover interlock defeated;5
+MZ0P;1297756240;Robot section maintenance cover open;2
+ZZ07;1515860023;Scheduler software error;3
+ZZ05;1515860021;Scheduling error;3
+D611;1144402225;Sequencer communication error;4
+ZZ00;1515860016;Software error;4
+X601;1479946289;SPK CPU battery error;4
+X701;1480011825;SPK CPU battery error;4
+X602;1479946290;SPK Initial parameter error;5
+X702;1480011826;SPK Initial parameter error;5
+X60L;1479946316;SPK1 DIW demand time-out error;4
+X60M;1479946317;SPK1 DIW pump alarm;4
+X60O;1479946319;SPK1 DIW pump feed error;4
+X60N;1479946318;SPK1 DIW pump leak;4
+X60P;1479946320;SPK1 DIW pump sensor ignore;5
+X60K;1479946315;SPK1 DIW tank level lower error;4
+X60J;1479946314;SPK1 DIW tank level upper error;4
+X607;1479946295;SPK1 HF demand time-out error;4
+X608;1479946296;SPK1 HF pump alarm;4
+X60A;1479946305;SPK1 HF pump feed error;4
+X609;1479946297;SPK1 HF pump leak;4
+X60B;1479946306;SPK1 HF pump sensor ignore;5
+X606;1479946294;SPK1 HF tank level lower error;4
+X605;1479946293;SPK1 HF tank level upper error;4
+X70L;1480011852;SPK2 DIW demand time-out error;4
+X70M;1480011853;SPK2 DIW pump alarm;4
+X70O;1480011855;SPK2 DIW pump feed error;4
+X70N;1480011854;SPK2 DIW pump leak;4
+X70P;1480011856;SPK2 DIW pump sensor ignore;5
+X70K;1480011851;SPK2 DIW tank level lower error;4
+X70J;1480011850;SPK2 DIW tank level upper error;4
+X707;1480011831;SPK2 HF demand time-out error;4
+X708;1480011832;SPK2 HF pump alarm;4
+X70A;1480011841;SPK2 HF pump feed error;4
+X709;1480011833;SPK2 HF pump leak;4
+X70B;1480011842;SPK2 HF pump sensor ignore;5
+X706;1480011830;SPK2 HF tank level lower error;4
+X705;1480011829;SPK2 HF tank level upper error;4
+F219;1177694521;ST1  carrier sensor error;6
+F23Y;1177695065;ST1  SMIF error;5
+F245;1177695285;ST1  SMIF Init time-out error;5
+F243;1177695283;ST1  SMIF Load command time-out error;5
+F241;1177695281;ST1  SMIF Load time-out error;5
+F23Z;1177695066;ST1  SMIF Lock time-out error;5
+F244;1177695284;ST1  SMIF Unload command time-out error;5
+F242;1177695282;ST1  SMIF Unload time-out error;5
+F240;1177695280;ST1  SMIF Unlock time-out error;5
+F210;1177694512;ST1  wafer counter error;6
+F20T;1177694292;ST1 carrier clamp sensor error;6
+F20S;1177694291;ST1 carrier clamp time-out err.;6
+F20V;1177694294;ST1 wafer counter up/down sensor error;6
+F20U;1177694293;ST1 wafer counter up/down time-out err.;6
+F21U;1177694549;ST1/2  fixed parameter error;6
+F21T;1177694548;ST1/2  home return time-out error;6
+F21K;1177694539;ST1/2  wafer number error;4
+F21S;1177694547;ST2  carrier sensor error;6
+F246;1177695286;ST2  SMIF error;5
+F24B;1177695298;ST2  SMIF Load command time-out error;5
+F249;1177695289;ST2  SMIF Load time-out error;5
+F247;1177695287;ST2  SMIF Lock time-out error;5
+F24C;1177695299;ST2  SMIF Unload command time-out error;5
+F24A;1177695297;ST2  SMIF Unload time-out error;5
+F248;1177695288;ST2  SMIF Unlock time-out error;5
+F21I;1177694537;ST2  wafer counter error;6
+F21B;1177694530;ST2 carrier clamp sensor error;6
+F21A;1177694529;ST2 carrier clamp time-out err.;6
+F21D;1177694532;ST2 wafer counter up/down sensor error;6
+F21C;1177694531;ST2 wafer counter up/down time-out err.;6
+F31V;1177760086;ST3  carrier sensor error;6
+F31W;1177760087;ST4  carrier sensor error;6
+F42F;1177825862;ST5  carrier sensor error;6
+F44E;1177826373;ST5  SMIF error;5
+F44L;1177826380;ST5  SMIF Init time-out error;5
+F44J;1177826378;ST5  SMIF Load command time-out error;5
+F44H;1177826376;ST5  SMIF Load time-out error;5
+F44F;1177826374;ST5  SMIF Lock time-out error;5
+F44K;1177826379;ST5  SMIF Unload command time-out error;5
+F44I;1177826377;ST5  SMIF Unload time-out error;5
+F44G;1177826375;ST5  SMIF Unlock time-out error;5
+F426;1177825846;ST5  wafer counter error;6
+F41Z;1177825626;ST5 carrier clamp sensor error;6
+F41Y;1177825625;ST5 carrier clamp time-out err.;6
+F421;1177825841;ST5 wafer counter up/down sensor error;6
+F420;1177825840;ST5 wafer counter up/down time-out err.;6
+F431;1177826097;ST5/6  aborted lot unloading;5
+F432;1177826098;ST5/6  fixed parameter error;6
+F42Z;1177825882;ST5/6  home return time-out error;6
+F42Q;1177825873;ST5/6  wafer number error;4
+F42Y;1177825881;ST6  carrier sensor error;6
+F44M;1177826381;ST6  SMIF error;5
+F44R;1177826386;ST6  SMIF Load command time-out error;5
+F44P;1177826384;ST6  SMIF Load time-out error;5
+F44N;1177826382;ST6  SMIF Lock time-out error;5
+F44S;1177826387;ST6  SMIF Unload command time-out error;5
+F44Q;1177826385;ST6  SMIF Unload time-out error;5
+F44O;1177826383;ST6  SMIF Unlock time-out error;5
+F42O;1177825871;ST6  wafer counter error;6
+F42H;1177825864;ST6 carrier clamp sensor error;6
+F42G;1177825863;ST6 carrier clamp time-out err.;6
+F42J;1177825866;ST6 wafer counter up/down sensor error;6
+F42I;1177825865;ST6 wafer counter up/down time-out err.;6
+MZ0K;1297756235;Teaching mode;5
+T101;1412509745;Temp Controller Communication Error;4
+T201;1412575281;Temp Controller Communication Error;4
+T301;1412640817;Temp Controller Communication Error;4
+MZ08;1297756216;UPS power interruption detecteed;4
+MZ0L;1297756236;Wafer count defeat;5
+R10M;1378955341;WTR  chuck close durring home return;6
+R10L;1378955340;WTR  home return impossible;6
+R10K;1378955339;WTR  home return time-out error;6
+R10O;1378955343;WTR  transfer command error;3
+R10P;1378955344;WTR  transfer command time-out err.;3
+R10B;1378955330;WTR  wafer sensor error;6
+R105;1378955317;WTR chuck AD71 battery error;5
+R10N;1378955342;WTR chuck gripping error;6
+R108;1378955320;WTR left chuck driver error;6
+R107;1378955319;WTR left chuck positioning error;6
+R10A;1378955329;WTR left chuck retry time-out error;6
+R109;1378955321;WTR left chuck sensor error;6
+R106;1378955318;WTR left chuck time-out error;6
+R10D;1378955332;WTR left overrun error;6
+R102;1378955314;WTR right chuck driver error;6
+R101;1378955313;WTR right chuck positioning error;6
+R104;1378955316;WTR right chuck retry time-out error;6
+R103;1378955315;WTR right chuck sensor error;6
+R100;1378955312;WTR right chuck time-out error;6
+R10C;1378955331;WTR right overrun error;6
+R10J;1378955338;WTR right/left AD71 battery error;5
+R10G;1378955335;WTR right/left driver error;6
+R10F;1378955334;WTR right/left positioning error;6
+R10I;1378955337;WTR right/left retry time-out error;6
+R10H;1378955336;WTR right/left sensor error;6
+R10E;1378955333;WTR right/left time-out error;6
+R10R;1378955346;WTR shutter1 open/close sensor error;6
+R10Q;1378955345;WTR shutter1 open/close time-out err.;6
+R10T;1378955348;WTR shutter2 open/close sensor error;6
+R10S;1378955347;WTR shutter2 open/close time-out err.;6
+R10V;1378955350;WTR shutter3 open/close sensor error;6
+R10U;1378955349;WTR shutter3 open/close time-out err.;6
+MZ4G;1297757255;Front  area sensor error;6
+B61H;1110847816;POS6 in-line heater leak;4
+B40Z;1110716506;POS4 bath heater overheat alarm;4
+B455;1110717749;POS4 cooling tank exhaust pressure err.;5
+B655;1110848821;POS6 cooling tank exhaust pressure err.;5

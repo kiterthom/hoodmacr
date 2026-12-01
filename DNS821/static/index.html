@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DNS821</title>
+<style>
+/* Gleiches Aussehen und gleiche Bedienung wie makro3 (Standard fuer alle Auswerteprogramme) */
+:root{
+  --bg:#f4f5f7; --panel:#ffffff; --ink:#1d2330; --muted:#667085; --line:#d9dde5;
+  --accent:#1d4f91; --accent-ink:#ffffff; --warn:#a15c00; --err:#b42318; --sel:#e8eef8; --ok:#f0f5fc;
+}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+header h1{font-size:18px;margin:0;font-weight:650}
+header .sub{color:var(--muted);font-size:12px}
+header .status{margin-left:auto;display:flex;align-items:center;gap:10px}
+.dot{width:10px;height:10px;border-radius:50%;background:#98a2b3;display:inline-block}
+.dot.run{background:#2e90fa;animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.35}}
+button{font:inherit;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:6px 12px;border-radius:6px;cursor:pointer}
+button:hover{border-color:#98a2b3}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}
+main{display:grid;grid-template-columns:420px 1fr;gap:12px;padding:12px;height:calc(100vh - 57px)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:auto;min-height:0}
+.panel h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:0;padding:10px 14px;border-bottom:1px solid var(--line)}
+.sec{padding:10px 14px;border-bottom:1px solid var(--line)}
+.sec label.t{display:block;font-weight:600;margin-bottom:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);border-radius:14px;padding:4px 12px;cursor:pointer;background:#fff}
+.chip.on{background:var(--sel);border-color:var(--accent);font-weight:600}
+input[type=text],input[type=date],textarea{font:inherit;padding:6px 8px;border:1px solid #98a2b3;border-radius:6px}
+input[type=text],textarea{width:100%}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.muted{color:var(--muted);font-size:12.5px}
+.err{color:var(--err)}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-top:8px;font-size:12px}
+.cal div{text-align:center;padding:4px 0;border-radius:4px;color:#b0b7c3}
+.cal div.has{color:var(--ink);background:#eef1f6;cursor:pointer}
+.cal div.in{background:var(--accent);color:#fff}
+.cal div.h{color:var(--muted);font-weight:600;background:none;cursor:default}
+.calhead{display:flex;justify-content:space-between;align-items:center;margin-top:8px}
+#result{padding:12px 14px;border-bottom:1px solid var(--line);display:none;background:var(--ok)}
+#result a{color:var(--accent)}
+#log{font-family:Consolas,monospace;font-size:12px;white-space:pre-wrap;padding:8px 14px}
+#log .WARNING{color:var(--warn)} #log .ERROR{color:var(--err)}
+.modal{position:fixed;inset:0;background:rgba(16,24,40,.35);display:none;align-items:center;justify-content:center;z-index:10}
+.modal .box{background:#fff;border-radius:10px;width:min(680px,92vw);box-shadow:0 10px 40px rgba(0,0,0,.25);padding:18px;max-height:92vh;overflow:auto}
+.modal h3{margin:0 0 6px;font-size:15px}
+.modal label{display:block;margin:10px 0 3px}
+.modal .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+textarea{min-height:70px;font-family:Consolas,monospace;font-size:12.5px}
+</style>
+</head>
+<body>
+<header>
+  <h1>DNS821</h1><span class="sub">DNS FC-821 – HDXU1–5, HDXN1–2 · Störungen, Weiterfahrversuche, Problemlots · <span id="ver"></span></span>
+  <div class="status"><span class="dot" id="dot"></span><span id="stat">bereit</span>
+    <button id="btnFolder">Ausgabeordner</button><button id="btnSettings">Einstellungen</button></div>
+</header>
+<main>
+  <div class="panel">
+    <h2>Auswertung</h2>
+    <div class="sec"><label class="t">Anlage</label><div class="chips" id="machines"></div></div>
+    <div class="sec"><label class="t">Logverzeichnis (H-Server)</label><input type="text" id="folder">
+      <div class="muted" id="folderinfo"></div></div>
+    <div class="sec"><label class="t">Diskettendaten <span class="muted">(freiwillig)</span></label>
+      <input type="text" id="disk" placeholder="Ordner oder CSV-Dateien der Anlage, z. B. C:\...\sammlung\hdxu2">
+      <div class="muted" id="diskinfo">Leer = nur H-Server. Mit Diskette gibt es zusätzlich Flow-Schritte und Problemlots.
+        Pfad im Explorer kopieren: Datei oder Ordner mit Umschalt + Rechtsklick → „Als Pfad kopieren“, hier einfügen.
+        Mehrere Dateien: alle markieren und so kopieren.</div></div>
+    <div class="sec"><label class="t">Zeitraum</label>
+      <div class="row"><input type="date" id="von"> bis <input type="date" id="bis"></div>
+      <div class="row" style="margin-top:6px">
+        <button data-q="0">heute</button><button data-q="1">gestern</button><button data-q="we">Wochenende</button><button data-q="7">7 Tage</button><button data-q="30">30 Tage</button><button data-q="alles">alles</button></div>
+      <div class="calhead"><button id="pm">◀</button><b id="calmon"></b><button id="nm">▶</button></div>
+      <div class="cal" id="cal"></div>
+      <div class="muted">Grau hinterlegt = H-Server-Logs vorhanden. Erst Start-, dann End-Tag anklicken. Leer = alles.</div></div>
+    <div class="sec"><button class="primary" id="go" style="width:100%;padding:9px">Auswerten</button></div>
+  </div>
+  <div class="panel">
+    <div id="result"></div>
+    <h2>Protokoll</h2>
+    <div id="log"></div>
+  </div>
+</main>
+
+<div class="modal" id="setdlg"><div class="box">
+  <h3>Einstellungen</h3>
+  <label>Ausgabeordner (leer = wie bisher: Ordner „Auswertung“ neben DNS821.bat bzw. im Diskettenordner)</label><input type="text" id="sOut">
+  <label>Wurzel der H-Server-Logs (Logordner = Wurzel\frlx&lt;anlage&gt;z\usr3\log\&lt;anlage&gt;)</label><input type="text" id="sRoot">
+  <label>Anlagen-Knöpfe (eine je Zeile)</label><textarea id="sMach"></textarea>
+  <label><input type="checkbox" id="sOpen"> fertige Datei automatisch in Excel öffnen</label>
+  <div class="btns"><button id="sCancel">Abbrechen</button><button class="primary" id="sOk">Speichern</button></div>
+</div></div>
+
+<script>
+const T = "__TOKEN__";
+const $ = id => document.getElementById(id);
+let settings = {}, since = 0, anlage = null, avail = new Set(), calM = null, pick = 0, running = false, lastRes = "", firstDay = null, lastDay = null;
+async function api(p, body){
+  const o = body===undefined ? {headers:{"X-Token":T}} : {method:"POST", headers:{"Content-Type":"application/json","X-Token":T}, body:JSON.stringify(body)};
+  const r = await fetch(p + (p.includes("?")?"&":"?") + "t=" + T, o); return r.json();
+}
+const esc = s => String(s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const iso = d => d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+function renderMachines(){
+  const b = $("machines"); b.innerHTML = "";
+  for(const m of settings.machines.concat(["ALLE"])){ const c = document.createElement("span"); c.className = "chip" + (m===anlage?" on":""); c.textContent = m==="ALLE" ? "alle" : m;
+    c.onclick = () => selectMachine(m); b.appendChild(c); }
+}
+async function selectMachine(m, folder){
+  anlage = m; renderMachines();
+  $("folder").disabled = m === "ALLE"; $("disk").disabled = m === "ALLE";
+  const j = await api(`/api/days?anlage=${encodeURIComponent(m)}&folder=${encodeURIComponent(folder||"")}`);
+  $("folder").value = j.folder;
+  avail = new Set(j.days); firstDay = j.days[0] || null; lastDay = j.days[j.days.length-1] || null;
+  $("folderinfo").innerHTML = j.exists ? `${j.days.length} Tage mit H-Server-Logs` + (j.days.length?` (${j.days[0]} … ${lastDay})`:"") + (m==="ALLE"?" über alle Anlagen":"") : '<span class="err">Verzeichnis nicht erreichbar – H: verbunden? Mit Diskettendaten geht es trotzdem.</span>';
+  if(j.days.length){ const last = new Date(lastDay); calM = new Date(last.getFullYear(), last.getMonth(), 1); }
+  renderCal();
+}
+$("folder").addEventListener("change", () => anlage && selectMachine(anlage, $("folder").value));
+let diskT = null;
+$("disk").addEventListener("input", () => { clearTimeout(diskT); diskT = setTimeout(checkDisk, 400); });
+async function checkDisk(){
+  const v = $("disk").value.trim();
+  if(!v){ $("diskinfo").innerHTML = "Leer = nur H-Server."; return; }
+  const j = await api(`/api/disk?text=${encodeURIComponent(v)}`);
+  $("diskinfo").innerHTML = j.ok ? "Erkannt: " + esc(j.text) : '<span class="err">Nicht gefunden – Pfad prüfen</span>';
+  if(j.ok && j.anlage && j.anlage !== anlage) selectMachine(j.anlage);
+}
+function renderCal(){
+  if(!calM){ const n = new Date(); calM = new Date(n.getFullYear(), n.getMonth(), 1); }
+  $("calmon").textContent = calM.toLocaleDateString("de-DE", {month:"long", year:"numeric"});
+  const c = $("cal"); c.innerHTML = ["Mo","Di","Mi","Do","Fr","Sa","So"].map(x=>`<div class="h">${x}</div>`).join("");
+  const off = (calM.getDay()+6)%7; for(let i=0;i<off;i++) c.innerHTML += "<div></div>";
+  const days = new Date(calM.getFullYear(), calM.getMonth()+1, 0).getDate();
+  const v = $("von").value, b = $("bis").value || v;
+  for(let d=1; d<=days; d++){
+    const s = iso(new Date(calM.getFullYear(), calM.getMonth(), d));
+    const el = document.createElement("div"); el.textContent = d;
+    if(avail.has(s)) el.classList.add("has");
+    if(v && s>=v && s<=b) el.classList.add("in");
+    el.onclick = () => { if(pick===0){ $("von").value = s; $("bis").value = s; pick = 1; } else { if(s < $("von").value){ $("bis").value = $("von").value; $("von").value = s; } else $("bis").value = s; pick = 0; } renderCal(); };
+    c.appendChild(el);
+  }
+}
+$("pm").onclick = () => { calM = new Date(calM.getFullYear(), calM.getMonth()-1, 1); renderCal(); };
+$("nm").onclick = () => { calM = new Date(calM.getFullYear(), calM.getMonth()+1, 1); renderCal(); };
+$("von").onchange = $("bis").onchange = renderCal;
+document.querySelectorAll("button[data-q]").forEach(b => b.onclick = () => {
+  if(b.dataset.q==="alles"){ $("von").value = ""; $("bis").value = ""; pick = 0; renderCal(); return; }
+  const t = new Date(); t.setHours(12); let a, e;
+  if(b.dataset.q==="we"){ a = new Date(t); while(a.getDay()!==5) a.setDate(a.getDate()-1); e = new Date(t); }
+  else if(b.dataset.q==="7" || b.dataset.q==="30"){ a = new Date(t); a.setDate(a.getDate()-(+b.dataset.q-1)); e = new Date(t); }
+  else { a = new Date(t); a.setDate(a.getDate()-(+b.dataset.q)); e = b.dataset.q==="1" ? new Date(t) : a; }
+  $("von").value = iso(a); $("bis").value = iso(e); pick = 0; calM = new Date(a.getFullYear(), a.getMonth(), 1); renderCal();
+});
+$("go").onclick = async () => {
+  if(!anlage){ alert("Bitte eine Anlage wählen."); return; }
+  $("result").style.display = "none";
+  const r = await api("/api/run", {anlage, folder:$("folder").value, disk:anlage==="ALLE"?"":$("disk").value, von:$("von").value, bis:$("bis").value || $("von").value});
+  if(!r.ok) alert(r.error);
+};
+$("btnFolder").onclick = () => api("/api/openfolder", {});
+$("btnSettings").onclick = () => {
+  $("sOut").value = settings.output_dir || ""; $("sOut").placeholder = settings.default_output || "";
+  $("sRoot").value = settings.h_root; $("sMach").value = settings.machines.join("\n"); $("sOpen").checked = settings.auto_open;
+  $("setdlg").style.display = "flex";
+};
+$("sCancel").onclick = () => $("setdlg").style.display = "none";
+$("sOk").onclick = async () => {
+  await api("/api/settings", {output_dir:$("sOut").value, h_root:$("sRoot").value, machines:$("sMach").value.split("\n"), auto_open:$("sOpen").checked});
+  $("setdlg").style.display = "none"; const s = await api("/api/state?since="+since); settings = s.settings; renderMachines(); if(anlage) selectMachine(anlage);
+};
+async function poll(){
+  try{
+    const s = await api("/api/state?since=" + since);
+    $("ver").textContent = s.version; running = s.running;
+    $("dot").classList.toggle("run", s.running); $("stat").textContent = s.running ? s.status || "läuft" : "bereit"; $("go").disabled = s.running;
+    const lg = $("log"); for(const [q, lvl, msg] of s.log){ since = q; const d = document.createElement("div"); d.className = lvl; d.textContent = msg; lg.appendChild(d); }
+    if(s.log.length) lg.parentElement.scrollTop = lg.parentElement.scrollHeight;
+    const rk = JSON.stringify(s.result);
+    if(s.result && rk !== lastRes){ lastRes = rk; const r = $("result"); r.style.display = "block";
+      if(s.result.ok){ r.innerHTML = `<b>Fertig</b> (${s.result.seconds} s)` + s.result.files.map((f,i) => `<div>${esc(f)} &nbsp;<a href="#" data-i="${i}">öffnen</a> · <a href="/api/download?t=${T}&file=${encodeURIComponent(f)}">herunterladen</a></div>`).join("")
+          + `<div class="muted">Wichtig: Blätter „Problemlots“, „Störungen“, „Wartezeiten“ und „Be-Entladen Trend“.</div>`;
+        r.querySelectorAll("a[data-i]").forEach(a => a.onclick = e => { e.preventDefault(); api("/api/openfile", {file:s.result.files[+a.dataset.i]}); }); }
+      else r.innerHTML = `<span class="err"><b>Fehler:</b> ${esc(s.result.error)}</span>`; }
+    if(!settings.machines){ settings = s.settings; renderMachines(); if((settings.last||{}).anlage) selectMachine(settings.last.anlage); else renderCal(); }
+  }catch(e){ $("stat").textContent = "keine Verbindung zum DNS821-Programm"; }
+  setTimeout(poll, 500);
+}
+poll();
+</script>
+</body>
+</html>
