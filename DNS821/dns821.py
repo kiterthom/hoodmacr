@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 # 0.9.4: openpyxl liegt im Ordner vendor bei (Firmenrechner ohne Internet/pip); ein installiertes hat Vorrang.
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor"))
 
-VERSION = "0.13.1"
+VERSION = "0.13.4"
 
 # 0.10: Browser-Oberflaeche (dns821_web.py) setzt diese beiden; leer = wie bisher.
 AUSGABE = None        # fester Ausgabeordner statt "Auswertung" (Einstellungen)
@@ -1962,6 +1962,7 @@ class HRun:
         self.received, self.unload = {}, {}
         self.bath = self.stime = None
         self.events, self.held, self.alarms = [], [], []
+        self.ohne_host = None       # 0.13.4: str (Spec-Rezept, evtl. "") = Batch ohne Rezeptauswahl vom Host
 
     @property
     def nr(self):
@@ -1991,6 +1992,40 @@ class HAlarm:
             self.half = {"3": "1", "4": "1", "5": "2", "6": "2"}.get(text[3])
 
 
+# 0.13.2 (Thomas 01.12., Lessons Learned "Lot 2x gefahren" 2013: Los am selben Logpunkt nach 50 min noch einmal
+# gefahren): ein Los, das an DERSELBEN Stelle im Ablauf (Logpunkt + Opn aus "...logpt NNNN, opn NNNN" bzw.
+# "logpt:NNNN opn:NNNN") ein zweites Mal nass prozessiert wird, ist zweimal gefahren. Andere Logpunkte = normaler
+# naechster Arbeitsgang. Monitor-/Testlose laufen tage-weise immer wieder am selben Logpunkt -> nur innerhalb von
+# ZWEIMAL_STUNDEN werten, und nur bei gleichem Rezept (Monitorlose wechseln das Rezept, HDXU2 18.10.2026).
+ZWEIMAL_STUNDEN = 24
+
+
+def zweimal_gefahren(runs, logpts):
+    """Setzt r.zweimal = ["Los X schon am ... (Logpunkt L/Opn O, Rezept R)", ...] am zweiten Lauf."""
+    lp = defaultdict(list)
+    for t, los, l, o in logpts:
+        lp[los].append((t, l, o))
+    fertig = defaultdict(list)
+    for r in sorted(runs, key=lambda r: r.select):
+        r.zweimal = []
+        if not r.wet_start:
+            continue
+        for los in r.lots:
+            k = [x for x in lp.get(los, ()) if r.select - dt.timedelta(hours=2) <= x[0] <= r.wet_start + dt.timedelta(minutes=1)]
+            key = (k[-1][1], k[-1][2]) if k else None
+            for r0, key0 in fertig[los]:
+                if r.select - r0.select > dt.timedelta(hours=ZWEIMAL_STUNDEN):
+                    continue
+                if r0.recipe != r.recipe:   # Monitorlose (z. B. MTCHB2PT10 -> MTONB1PT, Opn 8800) wechseln Rezept
+                    continue
+                if key == key0:             # gleicher Logpunkt/Opn, oder beide ohne Logpunkt
+                    r.zweimal.append("%s schon am %s gefahren (%s, Rezept %s)" % (
+                        los, r0.wet_start.strftime("%d.%m. %H:%M"),
+                        "Logpunkt %s/Opn %s" % key if key else "ohne Logpunkt", r0.recipe))
+                    break
+            fertig[los].append((r, key))
+
+
 def _hs_dateien(folder, ext, days):
     for tag, fn in sorted(_hs_liste(folder, ext).items()):
         day = dt.datetime.strptime(tag, "%y%m%d")
@@ -2003,6 +2038,9 @@ def read_h_full(folder, eq, days=None, melde=None):
     alarms, open_al = [], {}
     states, sms, holds, baths, logouts, newruns = [], [], [], [], [], []
     received = {}
+    logpts = []                    # 0.13.2: (Zeit, Los, Logpunkt, Opn)
+    spec_rezept = {}               # 0.13.4: Los -> Rezept laut Spec (eingerueckte Zeile "Recipe: X, Priority")
+    lotfehler = []                 # 0.13.2: (Zeit, Lose, Text) Logout fehlgeschlagen / ppselect abgelehnt
     alev = []                      # 0.10.1: (Zeit, Code, gesetzt, Text) aus .log und .al, danach zeitlich gepaart
     n = 0
     for day, path in _hs_dateien(folder, "log", days):
@@ -2014,6 +2052,9 @@ def read_h_full(folder, eq, days=None, melde=None):
             for line in f:
                 mt = re.match(r"(\d\d):(\d\d):(\d\d): (.*)", line)
                 if not mt:
+                    ms = re.match(r"\s+(\d{6,8}): Recipe: ([^,\s]+)", line)     # 0.13.4: Rezept laut Spec
+                    if ms:
+                        spec_rezept[ms[1]] = ms[2]
                     continue
                 t = day + dt.timedelta(hours=int(mt[1]), minutes=int(mt[2]), seconds=int(mt[3]))
                 if t < last - dt.timedelta(hours=1):     # Tageswechsel innerhalb der Datei
@@ -2027,6 +2068,9 @@ def read_h_full(folder, eq, days=None, melde=None):
                 m = re.match(r"(\d{6,8}(?:-\d{6,8})*): (.*)", txt)
                 if m:
                     key, msg = m[1], m[2]
+                    ml = re.search(r"logpt:?\s*(\d+),? opn:?\s*(\d+)", msg)     # 0.13.2: Logpunkt je Los
+                    if ml and "-" not in key:
+                        logpts.append((t, key, ml[1], ml[2]))
                     r = open_.get(key)
                     m2 = re.match(r"Selecting recipe (\S+)", msg)
                     if m2 or msg.startswith("Batch process started"):
@@ -2040,6 +2084,21 @@ def read_h_full(folder, eq, days=None, melde=None):
                         else:
                             r.start = t
                         continue
+                    if r is None and (msg.startswith("Batch status=UNPROCESSED")
+                                      or msg.startswith("Batch processing started")):
+                        # 0.13.4 (Thomas 01.12.): Batch ohne Rezeptauswahl vom Host (kein "Selecting recipe",
+                        # vermutlich an der Anlage gestartet: Quali, Testlauf?) -> trotzdem als Lauf zeigen
+                        r = HRun(key, key.split("-"), t)
+                        r.received = {l: received.get(l) for l in r.lots}
+                        r.ohne_host = ", ".join(dict.fromkeys(spec_rezept[l] for l in r.lots if l in spec_rezept))
+                        open_[key] = r
+                        runs.append(r)
+                        if msg.startswith("Batch processing started"):
+                            r.wet_start = t
+                        continue
+                    if r is None and "Command runLogout failed" in msg:     # 0.13.2: Batch ohne Rezeptauswahl
+                        lotfehler.append((t, key.split("-"), "Logout fehlgeschlagen (runLogout failed)"))
+                        continue
                     if r is None:
                         if msg.startswith("Lot successfully put on hold"):
                             holds.append((t, key))
@@ -2048,6 +2107,8 @@ def read_h_full(folder, eq, days=None, melde=None):
                         r.wet_start = r.wet_start or t
                     elif msg.startswith("Batch processing completed"):
                         r.wet_end = t
+                    elif "Command runLogout failed" in msg:       # 0.13.2: Los nicht ausgeloggt
+                        lotfehler.append((t, r.lots, "Logout fehlgeschlagen (runLogout failed)"))
                     elif "process interrupt error reported" in msg:
                         r.interrupt = True
                     elif msg.startswith("Lot successfully put on hold"):
@@ -2105,6 +2166,10 @@ def read_h_full(folder, eq, days=None, melde=None):
                             nr[3] = t
                             break
                     continue
+                m = re.match(r"error: ppselect command failure\s+comment:\s*(.*)", txt)
+                if m and newruns:       # 0.13.2: Rezeptauswahl vom Host abgelehnt (z. B. CVS-Version)
+                    lotfehler.append((t, newruns[-1][1] or ["Pilot"], "PP-Select abgelehnt: " + m[1].strip()[:120]))
+                    continue
                 m = re.match(r"Logout data for lot (\d+)(?: and lot (\d+))?", txt)
                 if m:
                     logouts.append([t, [x for x in m.groups() if x], None, None, None])
@@ -2139,7 +2204,22 @@ def read_h_full(folder, eq, days=None, melde=None):
             if r.wet_end is None and r.wet_start:        # HDXU3: Logout = Prozess fertig
                 r.wet_end = t
     alarms.sort(key=lambda a: a.on)
-    return dict(runs=runs, alarms=alarms, states=states, sms=sms, holds=holds, baths=baths, days=n, dir=folder)
+    zweimal_gefahren(runs, logpts)          # 0.13.2
+    for r in runs:
+        if r.ohne_host == "":               # 0.13.4: Spec kam erst nach dem Batch-Anlegen
+            r.ohne_host = ", ".join(dict.fromkeys(spec_rezept[l] for l in r.lots if l in spec_rezept))
+    lotfehler_alle = []
+    for r in runs:
+        r.lotfehler = []
+    for t, lots, text in lotfehler:
+        cand = [r for r in runs if set(lots) & set(r.lots) and t - dt.timedelta(hours=12) <= r.select
+                <= t + dt.timedelta(minutes=5)]
+        r = max(cand, key=lambda r: r.select) if cand else None
+        if r:
+            r.lotfehler.append("%s %s" % (t.strftime("%d.%m. %H:%M"), text))
+        lotfehler_alle.append((t, lots, text, " / ".join(r.lots) if r else None))
+    return dict(runs=runs, alarms=alarms, states=states, sms=sms, holds=holds, baths=baths, days=n, dir=folder,
+                logpts=logpts, lotfehler=lotfehler_alle)
 
 
 def _pausen(states):
@@ -2436,16 +2516,32 @@ def write_h_xlsx(out, eq, h, von, bis):
                          ("Abbruch", r.interrupt or any(e.follow for e in r.events)),
                          ("Alarm", bool(r.alarms)),
                          ("Nasszeit kuerzer", bool(netto and r.recipe in norm and netto < 0.8 * norm[r.recipe] - 5)),
-                         ("Nasszeit laenger", bool(netto and r.recipe in norm and netto > 1.2 * norm[r.recipe] + 10)))
-                         if ok) or None])
+                         ("Nasszeit laenger", bool(netto and r.recipe in norm and netto > 1.2 * norm[r.recipe] + 10)),
+                         ("Los zweimal gefahren", bool(getattr(r, "zweimal", None))),
+                         ("Logout/PP-Select Fehler", bool(getattr(r, "lotfehler", None))))
+                         if ok) or None,
+                     "; ".join(getattr(r, "zweimal", None) or ()) or None,
+                     "; ".join(getattr(r, "lotfehler", None) or ()) or None,
+                     ("ohne Host (an der Anlage gestartet?)" + (", Spec-Rezept " + r.ohne_host if r.ohne_host else ""))
+                     if getattr(r, "ohne_host", None) is not None else "Host"])
     nprob = sum(1 for row in rows if row[19])
+    nzwei = sum(1 for row in rows if row[20])
+    nlogf = sum(1 for row in rows if row[21])
+    nohne = sum(1 for row in rows if row[22] != "Host")
     sheet(ws, ["Lose", "Rezept", "Los empfangen", "Batch Start", "Nass Start", "Nass Ende", "Entladen",
                "Lauf min", "Nass min", "Nass ueblich min", "Haelfte", "Abbruch-Warnung", "Stoerung Nr",
                "Alarme", "Alarmtexte", "Weiterfahrversuche", "Ergebnis", "Angehalten durch Abbruch",
-               "Nass deutlich laenger", "Problemlot"], rows,
-          {"Lose": 18, "Los empfangen": 18, "Batch Start": 18, "Nass Start": 18, "Nass Ende": 18, "Entladen": 18,
+               "Nass deutlich laenger", "Problemlot", "Zweimal gefahren", "Logout/PP-Select Fehler",
+               "Rezeptauswahl"], rows,
+          {"Zweimal gefahren": 60, "Logout/PP-Select Fehler": 60, "Lose": 18, "Los empfangen": 18, "Batch Start": 18, "Nass Start": 18, "Nass Ende": 18, "Entladen": 18,
            "Alarmtexte": 60, "Weiterfahrversuche": 80, "Ergebnis": 60, "Angehalten durch Abbruch": 70},
-          mark=lambda row: row[11] or row[12] or row[17] or row[18] or row[19])
+          mark=lambda row: row[11] or row[12] or row[17] or row[18] or row[19] or row[22] != "Host")
+
+    lf = [x for x in h.get("lotfehler", ()) if inp(x[0])]      # 0.13.2
+    if lf:
+        ws = wb.create_sheet("Logout-Fehler")
+        sheet(ws, ["Zeit", "Lose", "Meldung", "Lauf"], [[t, " / ".join(l), x, r] for t, l, x, r in lf],
+              {"Zeit": 18, "Lose": 18, "Meldung": 90, "Lauf": 18})
 
     ws = wb.create_sheet("Alarme")
     rows = []
@@ -2479,6 +2575,13 @@ def write_h_xlsx(out, eq, h, von, bis):
                 ("  davon mit Abbruch-Warnung", sum(1 for r in runs if r.interrupt)),
                 ("  davon durch Abbruch angehalten", sum(1 for r in runs if r.held)),
                 ("  Problemlots (Spalte Problemlot im Blatt Laeufe)", nprob),
+                ("  davon Los zweimal gefahren (gleicher Logpunkt, %d h)" % ZWEIMAL_STUNDEN,
+                 nzwei),
+                ("  davon ohne Rezeptauswahl vom Host (Spalte Rezeptauswahl)", nohne),
+                ("Logout fehlgeschlagen / PP-Select abgelehnt (Blatt Logout-Fehler)",
+                 "%d (davon %d keinem Lauf zuzuordnen, z. B. Batch ohne Rezeptauswahl vom Host)" % (
+                     sum(1 for x in h.get("lotfehler", ()) if inp(x[0])),
+                     sum(1 for x in h.get("lotfehler", ()) if inp(x[0]) and not x[3]))),
                 ("Alarme (H-Server)", sum(1 for a in h["alarms"] if inp(a.on))),
                 ("Stoerungen", len(events)),
                 ("  davon Prozessabbruch (processing interrupt)", len(ab)),

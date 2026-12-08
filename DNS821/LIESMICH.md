@@ -1,7 +1,7 @@
-# DNS821 0.13.1
+# DNS821 0.13.4
 
 ## So geht es (kurz)
-1. ZIP **entpacken** (Rechtsklick auf DNS821-0.13.1.zip > Alle extrahieren). Nicht im ZIP doppelklicken.
+1. ZIP **entpacken** (Rechtsklick auf DNS821-0.13.4.zip > Alle extrahieren). Nicht im ZIP doppelklicken.
 2. Im entpackten Ordner **DNS821.bat** doppelklicken. Ein schwarzes Fenster geht auf und der Browser zeigt
    die Bedienung (gleich aufgebaut wie makro3). Das schwarze Fenster offen lassen, solange man auswertet.
 3. Links die **Anlage** anklicken (HDXU1 ... HDXN2 oder "alle"). Darunter steht, fuer welche Tage es
@@ -362,3 +362,47 @@ dazu H-Server-Rohlogs HDXN2 und HDXU2 vom 08.-20.08.2021.
   | Port-Stoerungen (Host) | 25 (+44x nur von Hand entriegelt) | 22 (+17x) |
   Die langen Entladungen (bis 13 min) sind fast alle "Unload nicht moeglich": es stand kein leerer Pod an S3/S4.
   Das ist Warten auf den Bediener, nicht Mechanik.
+
+## Neu in 0.13.2 (01.12.2026): Los zweimal gefahren
+Anlass: Lessons Learned "Lot 2x gefahren" (HM Wet Etch, 2013): Los nach 50 min am selben Logpunkt noch einmal gefahren.
+
+* Der H-Server schreibt je Los den Logpunkt und die Opn ("logpt:5788 opn:6317" bzw. "Found lot on logpt 4226,
+  opn 6301"). Wird ein Los am **selben Logpunkt/Opn** mit **demselben Rezept** innerhalb von **24 h** ein zweites
+  Mal nass prozessiert, steht beim zweiten Lauf im Blatt Laeufe:
+  * Spalte **Problemlot**: "Los zweimal gefahren"
+  * neue Spalte **Zweimal gefahren**: welches Los, wann zuerst, Logpunkt/Opn, Rezept
+  * Uebersicht: "davon Los zweimal gefahren".
+* Ein anderer Logpunkt ist der normale naechste Arbeitsgang (in 13 Tagen HDXN2 2021 kamen 440 Lose mehrmals,
+  alle an verschiedenen Logpunkten). Monitorlose laufen tageweise oder mit anderem Rezept wieder am selben
+  Logpunkt und werden deshalb nicht gemeldet. Laeufe, die nie nass wurden (Start abgebrochen), zaehlen nicht.
+* Fehlt bei beiden Laeufen der Logpunkt: gleiches Rezept innerhalb 24 h reicht.
+* Grenze aendern: ZWEIMAL_STUNDEN = 24 oben in dns821.py.
+* Ergebnis: HDXN2 und HDXU2 08.-20.08.2021 und HDXU2 15.-22.10.2026: kein Los zweimal gefahren. Gegen einen
+  nachgestellten Fall wie 2013 (gleiches Los, Logpunkt 1667, 50 min spaeter) schlaegt es an.
+* Nur in der H-Server-Auswertung (nicht bei Diskettendaten allein).
+
+## Neu in 0.13.3 (01.12.2026): Logout fehlgeschlagen / PP-Select abgelehnt
+Hinweis Thomas 01.12.: "pp command select failure" sollte doppeltes Fahren verhindern, hat aber nicht immer
+funktioniert. Fehlten die Logout-Daten, war das Los beim Wiederkommen 6 h nicht fahrbar.
+
+* Neues Blatt **Logout-Fehler** (nur wenn etwas vorkommt), Zeile in der Uebersicht, Spalte
+  **Logout/PP-Select Fehler** und Problemlot-Grund im Blatt Laeufe:
+  * .log: "Command runLogout failed" (Los wurde prozessiert, aber nicht ausgeloggt)
+  * .lot: "error: ppselect command failure  comment: ..." (Host lehnt Rezeptauswahl ab, z. B. CVS-Version)
+* Gefunden: HDXU2 21.10.2026 15:14 (6249713/6249712) und 16:43 (6265989/6265988). Beide Batches liefen
+  OHNE Rezeptauswahl vom Host ("Batch processing started" ohne "Selecting recipe", vermutlich an der Anlage
+  gestartet) und fehlen deshalb im Blatt Laeufe; danach "Loading 'DISPO' into the SmartTag".
+  HDXN2 13.08.2021 15:28: PP-Select abgelehnt (Pilot, Rezept MTSC1RHCLNM passt nicht zur CVS-Version).
+
+## Neu in 0.13.4 (01.12.2026): Laeufe ohne Rezeptauswahl vom Host
+Thomas 01.12.: sichtbar machen (vermutlich Qualifikationen, Testlaeufe o. ae.).
+
+* Batches, die der H-Server sieht ("Batch status=UNPROCESSED" / "Batch processing started"), zu denen er aber
+  kein "Selecting recipe" geschickt hat, stehen jetzt als eigene Zeile im Blatt **Laeufe** (orange).
+* Neue Spalte **Rezeptauswahl**: "Host" oder "ohne Host (an der Anlage gestartet?)", dazu das Rezept laut
+  Los-Spec, das der Host fuer das Los vorgesehen hatte. Spalte Rezept bleibt leer (der Host kennt es nicht).
+* Uebersicht: "davon ohne Rezeptauswahl vom Host".
+* HDXU2 15.-22.10.2026: 2 solche Laeufe, beide am 21.10. (6249713/6249712 14:25-15:14, Spec HXUD390;
+  6265989/6265988 15:47-16:43, Spec 5676ASLR), bei beiden scheiterte danach der Logout.
+  Alle anderen 291 Laeufe unveraendert.
+* Alte H-Server-Logs (2021, HDXU3) haben keine Batch-Zeilen, dort laesst sich das so nicht erkennen.
