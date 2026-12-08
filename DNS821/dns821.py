@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 # 0.9.4: openpyxl liegt im Ordner vendor bei (Firmenrechner ohne Internet/pip); ein installiertes hat Vorrang.
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor"))
 
-VERSION = "0.13.4"
+VERSION = "0.13.5"
 
 # 0.10: Browser-Oberflaeche (dns821_web.py) setzt diese beiden; leer = wie bisher.
 AUSGABE = None        # fester Ausgabeordner statt "Auswertung" (Einstellungen)
@@ -383,7 +383,12 @@ def _hs_open(path):
 
 
 def _al_code(alid):
-    return alid.to_bytes(4, "big").decode("latin-1") if alid > 0xFFFFFF else str(alid)
+    """H-Server ALID -> Alarmcode der Anlage. HDXU1-3/HDXN: 4 ASCII-Bytes (1177695287 = "F247").
+    0.13.5: HDXU5 schickt den Code als Zahl (1823 = 0x071F = "ONB1 processing interrupt error" in der
+    Alarmliste der Anlage) -> 4-stellig hex, damit H-Server- und Anlagenalarme zusammenpassen."""
+    if alid > 0xFFFFFF:
+        return alid.to_bytes(4, "big").decode("latin-1")
+    return "%04X" % alid if alid <= 0xFFFF else str(alid)
 
 
 def _al_nachtrag(folder, days, bekannt):
@@ -1005,6 +1010,35 @@ def chemie_pruefen(r, normal):
     return out
 
 
+# ---------------------------------------------------------------- HF-Konzentration (0.13.5)
+# Thomas 08.12.2026: HF-Konzentration mitschreiben. Sie steht im Prozesslog beim HF-Schritt im CHB als
+# "Concentration 1" (Start, Max, Min, Mittel, Streuung in %, z. B. 0,55), dazu Badalter (Life Time, min) und
+# Laeufe seit Badwechsel (Life Count). HDXU1/3 und HDXN schreiben sie, HDXU5 (Format C) schreibt im CHB nur
+# Temperatur und Badalter - dort bleibt die Spalte leer. Der H-Server hat keine Konzentration.
+def hf_werte(r):
+    """HF-Schritt(e) eines Laufs im CHB -> dict oder None. Bei Wiederholung zaehlt der letzte Versuch."""
+    best = None
+    for fs in r.steps:
+        unit = (fs.unit or "").upper()
+        if not (unit.startswith("CH") or "HF" in (fs.recipe or "").upper()):
+            continue
+        for us in fs.units:
+            conc = [_num(x) for x in (us.get("conc") or [])]
+            hf = "HF" in (fs.recipe or "").upper() or "HF" in (us.get("content") or "").upper()
+            life = _cell(us, "Life Time", 0)
+            if not hf and not (conc and conc[0]):
+                continue
+            if not (conc and any(conc[:4])) and life is None:
+                continue
+            best = {"becken": fs.unit, "rezept": fs.recipe,
+                    "start": conc[0] if len(conc) > 0 else None, "max": conc[1] if len(conc) > 1 else None,
+                    "min": conc[2] if len(conc) > 2 else None, "mittel": conc[3] if len(conc) > 3 else None,
+                    "life": life, "count": _cell(us, "Life Count", 0)}
+            if best["start"] == 0 and not any((best["max"], best["min"], best["mittel"])):
+                best["start"] = best["max"] = best["min"] = best["mittel"] = None     # 0 = nicht gemessen
+    return best
+
+
 # ---------------------------------------------------------------- Ausgabe
 # Messwerte je Unit-Schritt wie in der Access-DB (FC821L22conv: Resistivity1-5, Concentration11-25, LifeTime ...)
 _V = ("Start", "Max", "Min", "Mittel", "Streuung")
@@ -1240,6 +1274,35 @@ def warte_hinweis(r):
 EXCEL_MAX = 1000000
 
 
+HF_KOPF = ["HF Becken", "HF Unit-Rezept", "HF-Konz. Start %", "HF-Konz. Mittel %", "HF-Konz. Min %",
+           "HF-Konz. Max %", "HF Badalter min", "HF Laeufe seit Badwechsel"]
+
+
+def _hf_zusammenfassung(sel):
+    """Abgleich: je CHB Anzahl Laeufe und Spannweite der HF-Konzentration (Mittelwert je Lauf)."""
+    je = defaultdict(list)
+    ohne = 0
+    for r in sel:
+        h = hf_werte(r)
+        if not h:
+            continue
+        if h["mittel"] is None:
+            ohne += 1
+        else:
+            je[h["becken"]].append(h["mittel"])
+    teile = ["%s: %d Laeufe, %.2f-%.2f %% (Median %.2f)" % (b, len(v), min(v), max(v), statistics.median(v))
+             for b, v in sorted(je.items())]
+    if ohne:
+        teile.append("%d HF-Laeufe ohne Konzentration (Anlage schreibt keine, z. B. HDXU5)" % ohne)
+    return "; ".join(teile) or "keine HF-Laeufe"
+
+
+def _hf_spalten(h):
+    if not h:
+        return [None] * len(HF_KOPF)
+    return [h["becken"], h["rezept"], h["start"], h["mittel"], h["min"], h["max"], h["life"], h["count"]]
+
+
 def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=None, export=None, anl=None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
@@ -1311,14 +1374,16 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
                      warte_hinweis(r),
                      "; ".join(t for n, st, t in r.chemie) or None,
                      "fehlt (1969)" if r.ende_1969 else None,
-                     "; ".join(r.ev_hinweise) or None])
+                     "; ".join(r.ev_hinweise) or None,
+                     *_hf_spalten(hf_werte(r))])
     sheet(ws, ["Process-Nr", "Stoerung Nr", "Lot Loading", "Lot Unloading", "Wet Start", "Wet End", "Lose", "Rezept",
                "Wafer", "Lauf min", "Nass min", "Soll Schritte min", "Unterbrechung", "Temp-Alarm",
                "Chem-Alarm", "Res-Alarm", "Unterbrochener Schritt", "Alarme (Anlage)", "Alarmtexte",
                "H-Server Pause min", "Weiterfahrversuche", "Ergebnis", "Angehalten durch Abbruch",
                "H-Server Los empfangen",
                "H-Server entladen", "Problemlot", "Transport+Warten min", "Warten vor Trockner min",
-               "Warten laenger als ueblich", "Chemie unvollstaendig", "Wet End Anlage", "Ablauf (Ereignislog)"], rows,
+               "Warten laenger als ueblich", "Chemie unvollstaendig", "Wet End Anlage", "Ablauf (Ereignislog)",
+               *HF_KOPF], rows,
           {"Problemlot": 26, "Warten laenger als ueblich": 40, "Lot Loading": 18, "Lot Unloading": 18, "Wet Start": 18, "Wet End": 18, "Lose": 18,
            "Unterbrochener Schritt": 40, "Alarmtexte": 60, "H-Server Los empfangen": 18, "H-Server entladen": 18,
            "Weiterfahrversuche": 70, "Ergebnis": 34, "Angehalten durch Abbruch": 70,
@@ -1499,6 +1564,7 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
             "%s %s: %d%s" % (u, n, c, "" if ist_trocknung(n, eq) else " (nicht in %s)" % TROCKNUNG_DATEI)
             for (u, n), c in trockenschritte(sel).most_common(8))),
         ("Warten laenger als ueblich (Blatt Wartezeiten)", sum(1 for r in sel if warte_hinweis(r))),
+        ("HF-Konzentration im Prozesslog (Laeufe)", _hf_zusammenfassung(sel)),
         ("Alarme Anlage (al-*.csv)", len(a_sel)),
         ("  zugeordnet ueber Los im Alarm", sum(1 for a in a_sel if a.how == "Los im Alarm")),
         ("  zugeordnet ueber Zeitfenster", sum(1 for a in a_sel if a.run and a.how != "Los im Alarm")),
@@ -1742,36 +1808,91 @@ ROH_RE = re.compile(r"^(process|alarm|event|operation)\.\d+\.log$", re.I)     # 
 ROH_ART = {"process": "proc", "alarm": "al", "event": "ereignis", "operation": "bedienung"}
 
 
-def _csv_art(path):
-    """0.9.4: CSV nach Name oder Inhalt erkennen -> 'proc', 'al', 'export' oder None.
-    Der Name ist frei (z. B. 16-18-06-proc.csv), entscheidend ist der Anfang der Datei.
-    0.13.0: auch die Rohdateien der Anlage (Process.01.Log, Alarm.01.Log, event.01.Log, Operation.01.Log)
-    -> zusaetzlich 'ereignis' und 'bedienung'."""
-    name = os.path.basename(path).lower()
+def _kopf_art(name, kopf):
+    """0.13.5: Art einer Diskettendatei aus Name und Dateianfang (auch fuer Dateien in ZIPs)."""
+    name = os.path.basename(name).lower()
     name = re.sub(r"^.*_(?=(process|alarm|event|operation)\.\d+\.log$)", "", name)    # ZIP-Praefix
     m = ROH_RE.match(name)
     if m:
         return ROH_ART[m.group(1).lower()]
     if name.startswith(EXPORT_PREFIX):
         return "export"
+    k = kopf.replace("\r", "")
+    if "-----< Log\\Process." in k or "LotID 1," in k or re.search(r"^>\s*\n\s*LotID,", k, re.M):
+        return "proc"
+    if re.search(r",(Step Start|Step Completed|Movement Completed|Process Data Notification),40[0-9a-f]{2},", k):
+        return "ereignis"
+    if re.search(r",(CREATE Start|Log File Save|Alarm Reset),50[0-9a-f]{2},", k):
+        return "bedienung"
+    if re.search(r"^\d{4}/\d\d/\d\d,\d\d:\d\d:\d\d\s*,[^,]*,[A-Z0-9]{4},(ON|OFF)", k, re.M):
+        return "al"
+    # 0.13.5 (Thomas 08.12.): Alarmliste HDXU5 heisst z. B. xu5-261204-al.csv und sieht so aus:
+    # Dec.04.26,09:16:37:1,CSB5 chemical flow rate error,1b05,,,,,CSB5,4,,,  -> frueher nicht erkannt
+    if re.search(r"^(\d{4}/\d\d/\d\d|[A-Z][a-z]{2}\.\d\d\.\d\d),\d\d:\d\d:\d\d(:\d+)?\s*,[^,]*,[0-9A-Fa-f]{4},", k, re.M):
+        return "al"
+    if name.startswith("proc") or name.endswith(("-proc.csv", "_proc.csv")):
+        return "proc"
+    if name.startswith("al") or name.endswith(("-al.csv", "_al.csv")):
+        return "al"
+    return None
+
+
+def _csv_art(path):
+    """0.9.4: CSV nach Name oder Inhalt erkennen -> 'proc', 'al', 'export', 'ereignis', 'bedienung' oder None.
+    Der Name ist frei (z. B. 16-18-06-proc.csv, xu5-261204.csv), entscheidend ist der Anfang der Datei.
+    0.13.0: auch die Rohdateien der Anlage (Process.01.Log, Alarm.01.Log, event.01.Log, Operation.01.Log)."""
     try:
         with open(path, "r", encoding="latin-1", errors="replace") as f:
             kopf = f.read(4000)
     except OSError:
-        return None
-    if "-----< Log\\Process." in kopf or "LotID 1," in kopf or re.search(r"^>\s*\n\s*LotID,", kopf.replace("\r", ""), re.M):
-        return "proc"
-    if re.search(r",(Step Start|Step Completed|Movement Completed|Process Data Notification),40[0-9a-f]{2},", kopf):
-        return "ereignis"
-    if re.search(r",(CREATE Start|Log File Save|Alarm Reset),50[0-9a-f]{2},", kopf):
-        return "bedienung"
-    if re.search(r"^\d{4}/\d\d/\d\d,\d\d:\d\d:\d\d\s*,[^,]*,[A-Z0-9]{4},(ON|OFF)", kopf, re.M):
-        return "al"
-    if name.startswith("proc"):
-        return "proc"
-    if name.startswith("al"):
-        return "al"
-    return None
+        kopf = ""
+    return _kopf_art(path, kopf)
+
+
+# 0.13.5: Diese Dateien werden in Diskettenordnern und ZIPs nach Inhalt geprueft (frueher in ZIPs nur proc*/al*).
+DISK_ENDUNGEN = (".csv", ".txt", ".dat")
+
+
+def _disk_kandidat(name):
+    low = os.path.basename(name).lower()
+    if ROH_RE.match(low):
+        return True
+    if re.match(r"^\d{6}\.(log|lot|al)(\.gz)?$", low):      # H-Server-Dateien
+        return False
+    return low.endswith(DISK_ENDUNGEN)
+
+
+def diskette_inhalt(folder):
+    """0.13.5: Was liegt in einem Diskettenordner (auch in ZIPs)? -> Counter der Arten, fuer die Anzeige."""
+    import zipfile
+    arten = Counter()
+    try:
+        namen = sorted(os.listdir(folder))
+    except OSError:
+        return arten
+    for fn in namen:
+        full = os.path.join(folder, fn)
+        if fn.lower().endswith(".zip"):
+            try:
+                with zipfile.ZipFile(full) as z:
+                    for info in z.infolist():
+                        if info.is_dir() or not _disk_kandidat(info.filename):
+                            continue
+                        try:
+                            with z.open(info) as f:
+                                kopf = f.read(4000).decode("latin-1", "replace")
+                        except Exception:
+                            continue
+                        art = _kopf_art(info.filename, kopf)
+                        if art:
+                            arten[art] += 1
+            except (zipfile.BadZipFile, OSError):
+                pass
+        elif os.path.isfile(full) and _disk_kandidat(fn):
+            art = _csv_art(full)
+            if art:
+                arten[art] += 1
+    return arten
 
 
 def _pfade(text):
@@ -1826,7 +1947,7 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
             continue
         full = os.path.join(folder, fn)
         low = fn.lower()
-        art = _csv_art(full) if low.endswith(".csv") or ROH_RE.match(low) else None
+        art = _csv_art(full) if os.path.isfile(full) and _disk_kandidat(low) else None
         if art == "proc":
             procs.append(full)
         elif art == "al":
@@ -1839,30 +1960,22 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
             try:
                 with zipfile.ZipFile(full) as z:
                     for info in z.infolist():
-                        name = os.path.basename(info.filename).lower()
-                        roh = ROH_RE.match(name)               # 0.13.0: Process.01.Log usw. im ZIP
-                        if not name.endswith(".csv") and not roh:
-                            continue
-                        if name.endswith(("-proc.csv", "_proc.csv")):     # 0.9.4: z. B. 16-18-06-proc.csv
-                            name = "proc-" + name
-                        elif name.endswith(("-al.csv", "_al.csv")):
-                            name = "al-" + name
-                        if not roh and not name.startswith(("proc", "al") + EXPORT_PREFIX):
+                        # 0.13.5: jede CSV/TXT im ZIP nach Inhalt erkennen (HDXU5: xu5-261204.csv wurde
+                        # vorher uebergangen, weil der Name nicht mit proc beginnt)
+                        if info.is_dir() or not _disk_kandidat(info.filename):
                             continue
                         try:
                             data = z.read(info)
                         except Exception as e:  # defektes ZIP (z. B. HDXU3): Rest trotzdem lesen
                             print("  WARNUNG: %s in %s nicht lesbar (%s)" % (info.filename, fn, e))
                             continue
+                        art = _kopf_art(info.filename, data[:4000].decode("latin-1", "replace"))
+                        if not art:
+                            continue
                         target = os.path.join(tmp, "%s_%s" % (os.path.splitext(fn)[0], os.path.basename(info.filename)))
                         with open(target, "wb") as f:
                             f.write(data)
-                        if roh:
-                            {"proc": procs, "al": als}.get(ROH_ART[roh.group(1)], ereig).append(target)
-                        elif name.startswith(EXPORT_PREFIX):
-                            export.append(target)
-                        else:
-                            (procs if name.startswith("proc") else als).append(target)
+                        {"proc": procs, "al": als, "export": export}.get(art, ereig).append(target)
             except zipfile.BadZipFile:
                 print("  WARNUNG: %s ist kein lesbares ZIP" % fn)
     logs = list(_hs_liste(folder, "log").values())
@@ -1879,7 +1992,7 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
         for art, liste in (("proc", procs), ("al", als)):
             if not liste:
                 kand = [os.path.join(folder, fn) for fn in sorted(os.listdir(folder))
-                        if fn.lower().endswith(".csv") and _csv_art(os.path.join(folder, fn)) == art]
+                        if _disk_kandidat(fn) and _csv_art(os.path.join(folder, fn)) == art]
                 if len(kand) == 1:
                     liste.append(kand[0])
                     print("  (aus demselben Ordner dazugenommen: %s)" % os.path.basename(kand[0]))

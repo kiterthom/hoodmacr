@@ -1,7 +1,7 @@
-# DNS821 0.13.4
+# DNS821 0.13.5
 
 ## So geht es (kurz)
-1. ZIP **entpacken** (Rechtsklick auf DNS821-0.13.4.zip > Alle extrahieren). Nicht im ZIP doppelklicken.
+1. ZIP **entpacken** (Rechtsklick auf DNS821-0.13.5.zip > Alle extrahieren). Nicht im ZIP doppelklicken.
 2. Im entpackten Ordner **DNS821.bat** doppelklicken. Ein schwarzes Fenster geht auf und der Browser zeigt
    die Bedienung (gleich aufgebaut wie makro3). Das schwarze Fenster offen lassen, solange man auswertet.
 3. Links die **Anlage** anklicken (HDXU1 ... HDXN2 oder "alle"). Darunter steht, fuer welche Tage es
@@ -406,3 +406,23 @@ Thomas 01.12.: sichtbar machen (vermutlich Qualifikationen, Testlaeufe o. ae.).
   6265989/6265988 15:47-16:43, Spec 5676ASLR), bei beiden scheiterte danach der Logout.
   Alle anderen 291 Laeufe unveraendert.
 * Alte H-Server-Logs (2021, HDXU3) haben keine Batch-Zeilen, dort laesst sich das so nicht erkennen.
+
+## Neu in 0.13.5 (08.12.2026): Diskettendaten HDXU5 werden erkannt, HF-Konzentration
+- **Diskettendaten werden am Inhalt erkannt, nicht mehr am Namen.** Bisher wurden in einem ZIP nur Dateien
+  gelesen, deren Name mit proc/al anfaengt. Das HDXU5-Beispiel (TEMP.zip mit xu5-261204.csv und
+  xu5-261204-al.csv) wurde deshalb uebergangen und es kam nur eine H-Server-Auswertung heraus.
+  Jetzt wird jede CSV/TXT im Ordner und im ZIP angeschaut. Die HDXU5-Alarmliste
+  (Dec.04.26,09:16:37:1,...,1b05,...) wird ebenfalls erkannt.
+- Im Feld **Diskettendaten** steht bei einem Ordner jetzt, was gefunden wurde,
+  z. B. "Ordner hdxu5 (Prozesslog 1, Alarme 1)". Steht dort "keine Diskettendaten erkannt", bitte melden.
+- **HDXU5-Alarme vom H-Server passen jetzt zur Alarmliste der Anlage.** HDXU5 schickt den Alarmcode als
+  Zahl (alid=1823 = 071F "ONB1 processing interrupt error"). Damit klappt auch der Uhrzeitabgleich
+  (HDXU5 1.-4.12.: H-Server 124 s hinter der Anlage, 54 Alarme abgeglichen; vorher 0).
+- **HF-Konzentration** im Blatt Laeufe (Spalten am Ende): HF Becken, HF Unit-Rezept, HF-Konz. Start/Mittel/
+  Min/Max in %, HF Badalter (min) und Laeufe seit Badwechsel. Quelle ist das Prozesslog der Anlage
+  ("Concentration 1" beim HF-Schritt im CHB). Im Blatt Abgleich steht je CHB die Spannweite.
+  HDXU1/3 und HDXN schreiben die Konzentration ins Prozesslog. **HDXU5 schreibt keine** (im CHB nur
+  Temperatur und Badalter), dort bleiben die Konz.-Spalten leer, Badalter steht trotzdem da.
+  Der H-Server hat keine HF-Konzentration. Ohne Diskette gibt es die Spalten also nicht mit Werten.
+- HDXU4: Es gab noch kein Beispiel fuer Diskettendaten. Wenn sie weiter nicht erkannt werden, bitte ein
+  Beispiel mitbringen.
