@@ -148,11 +148,17 @@ class Web:
         arten = []
         for p in pf:
             if os.path.isdir(p):
-                arten.append("Ordner %s" % os.path.basename(p.rstrip("\\/")))
+                # 0.13.5: zeigen, was im Ordner (auch in ZIPs) als Diskettendaten erkannt wird
+                inh = dns821.diskette_inhalt(p)
+                teile = ["%s %d" % (n, inh[k]) for k, n in (("proc", "Prozesslog"), ("al", "Alarme"),
+                                                            ("ereignis", "Ereignislog"), ("export", "Vollexport"))
+                         if inh.get(k)]
+                arten.append("Ordner %s (%s)" % (os.path.basename(p.rstrip("\\/")),
+                                                 ", ".join(teile) if teile else "keine Diskettendaten erkannt"))
             else:
                 arten.append("%s (%s)" % (os.path.basename(p), {"proc": "Prozesslog", "al": "Alarme", "export": "Vollexport",
                                                                 "ereignis": "Ereignislog", "bedienung": "Bedienung"}.get(
-                    dns821._csv_art(p) if p.lower().endswith(".csv") or dns821.ROH_RE.match(os.path.basename(p))
+                    dns821._csv_art(p) if dns821._disk_kandidat(p)
                     else None, "ZIP" if p.lower().endswith(".zip") else "?")))
         eq = dns821._anlage_aus_pfad(pf[0])
         return {"ok": True, "text": ", ".join(arten) + (" · Anlage %s" % eq if eq else ""), "anlage": eq}

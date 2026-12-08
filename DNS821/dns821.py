@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 # 0.9.4: openpyxl liegt im Ordner vendor bei (Firmenrechner ohne Internet/pip); ein installiertes hat Vorrang.
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor"))
 
-VERSION = "0.13.1"
+VERSION = "0.13.7"
 
 # 0.10: Browser-Oberflaeche (dns821_web.py) setzt diese beiden; leer = wie bisher.
 AUSGABE = None        # fester Ausgabeordner statt "Auswertung" (Einstellungen)
@@ -323,6 +323,8 @@ def read_alarms(path):
             p = [x.strip() for x in raw.rstrip("\r\n").split(",")]
             if len(p) < 4 or not p[0]:
                 continue
+            if _dt(p[0], p[1]) is None:   # 0.13.7: HDXU2 hat Zeilen mit 1988/01/01 (Uhr nach Neustart nicht gestellt)
+                continue
             rows.append(p)
     alarms = []
     if rows and rows[0][4] in ("ON", "OFF"):          # XU1/XU3/XN: ON/OFF-Paare
@@ -383,7 +385,12 @@ def _hs_open(path):
 
 
 def _al_code(alid):
-    return alid.to_bytes(4, "big").decode("latin-1") if alid > 0xFFFFFF else str(alid)
+    """H-Server ALID -> Alarmcode der Anlage. HDXU1-3/HDXN: 4 ASCII-Bytes (1177695287 = "F247").
+    0.13.5: HDXU5 schickt den Code als Zahl (1823 = 0x071F = "ONB1 processing interrupt error" in der
+    Alarmliste der Anlage) -> 4-stellig hex, damit H-Server- und Anlagenalarme zusammenpassen."""
+    if alid > 0xFFFFFF:
+        return alid.to_bytes(4, "big").decode("latin-1")
+    return "%04X" % alid if alid <= 0xFFFF else str(alid)
 
 
 def _al_nachtrag(folder, days, bekannt):
@@ -1005,6 +1012,35 @@ def chemie_pruefen(r, normal):
     return out
 
 
+# ---------------------------------------------------------------- HF-Konzentration (0.13.5)
+# Thomas 08.12.2026: HF-Konzentration mitschreiben. Sie steht im Prozesslog beim HF-Schritt im CHB als
+# "Concentration 1" (Start, Max, Min, Mittel, Streuung in %, z. B. 0,55), dazu Badalter (Life Time, min) und
+# Laeufe seit Badwechsel (Life Count). HDXU1/3 und HDXN schreiben sie, HDXU5 (Format C) schreibt im CHB nur
+# Temperatur und Badalter - dort bleibt die Spalte leer. Der H-Server hat keine Konzentration.
+def hf_werte(r):
+    """HF-Schritt(e) eines Laufs im CHB -> dict oder None. Bei Wiederholung zaehlt der letzte Versuch."""
+    best = None
+    for fs in r.steps:
+        unit = (fs.unit or "").upper()
+        if not (unit.startswith("CH") or "HF" in (fs.recipe or "").upper()):
+            continue
+        for us in fs.units:
+            conc = [_num(x) for x in (us.get("conc") or [])]
+            hf = "HF" in (fs.recipe or "").upper() or "HF" in (us.get("content") or "").upper()
+            life = _cell(us, "Life Time", 0)
+            if not hf and not (conc and conc[0]):
+                continue
+            if not (conc and any(conc[:4])) and life is None:
+                continue
+            best = {"becken": fs.unit, "rezept": fs.recipe,
+                    "start": conc[0] if len(conc) > 0 else None, "max": conc[1] if len(conc) > 1 else None,
+                    "min": conc[2] if len(conc) > 2 else None, "mittel": conc[3] if len(conc) > 3 else None,
+                    "life": life, "count": _cell(us, "Life Count", 0)}
+            if best["start"] == 0 and not any((best["max"], best["min"], best["mittel"])):
+                best["start"] = best["max"] = best["min"] = best["mittel"] = None     # 0 = nicht gemessen
+    return best
+
+
 # ---------------------------------------------------------------- Ausgabe
 # Messwerte je Unit-Schritt wie in der Access-DB (FC821L22conv: Resistivity1-5, Concentration11-25, LifeTime ...)
 _V = ("Start", "Max", "Min", "Mittel", "Streuung")
@@ -1240,6 +1276,61 @@ def warte_hinweis(r):
 EXCEL_MAX = 1000000
 
 
+HF_KOPF = ["HF Becken", "HF Unit-Rezept", "HF-Konz. Start %", "HF-Konz. Mittel %", "HF-Konz. Min %",
+           "HF-Konz. Max %", "HF Badalter min", "HF Laeufe seit Badwechsel", "HF-Konz.-Alarme im Lauf"]
+
+
+def konz_alarme(alarms):
+    """0.13.6: Konzentrationsalarme der CHB (CHB2 concentration L/LL/H/HH error). HDXU4/HDXU5 schreiben keine
+    HF-Konzentration ins Prozesslog, diese Alarme sind dort der einzige Hinweis auf die Konzentration."""
+    return [a for a in alarms if a.on and "concentration" in (a.text or "").lower() and (a.unit or a.text[:4]).upper().startswith("CH")]
+
+
+def _konz_im_lauf(r, h, kal):
+    """Konzentrationsalarme im HF-Becken des Laufs zwischen Wet Start und Wet End (bzw. Unload)."""
+    if not h or not r.wet_start:
+        return []
+    ende = r.wet_end or r.unload or (r.wet_start + dt.timedelta(hours=2))
+    b = (h["becken"] or "").upper()
+    return [a for a in kal if r.wet_start <= a.on <= ende and (a.unit or a.text[:4]).upper().startswith(b[:4])]
+
+
+def _hf_zusammenfassung(sel):
+    """Abgleich: je CHB Anzahl Laeufe und Spannweite der HF-Konzentration (Mittelwert je Lauf)."""
+    je = defaultdict(list)
+    ohne = 0
+    for r in sel:
+        h = hf_werte(r)
+        if not h:
+            continue
+        if h["mittel"] is None:
+            ohne += 1
+        else:
+            je[h["becken"]].append(h["mittel"])
+    teile = ["%s: %d Laeufe, %.2f-%.2f %% (Median %.2f)" % (b, len(v), min(v), max(v), statistics.median(v))
+             for b, v in sorted(je.items())]
+    if ohne:
+        teile.append("%d HF-Laeufe ohne Konzentration (Anlage schreibt keine, z. B. HDXU4/HDXU5)" % ohne)
+    return "; ".join(teile) or "keine HF-Laeufe"
+
+
+def _konz_zusammenfassung(sel, kal, period):
+    im = [a for a in kal if period[0] <= a.on < period[1]]
+    if not im:
+        return 0
+    je = Counter(re.sub(r"\s+", " ", a.text).replace(" error", "") for a in im)
+    lauf = {id(a) for r in sel for a in _konz_im_lauf(r, hf_werte(r), im)}
+    return "%d (%s); davon %d waehrend eines HF-Laufs im selben Becken" % (
+        len(im), ", ".join("%s %d" % kv for kv in sorted(je.items())), len(lauf))
+
+
+def _hf_spalten(h, ka=()):
+    if not h:
+        return [None] * len(HF_KOPF)
+    return [h["becken"], h["rezept"], h["start"], h["mittel"], h["min"], h["max"], h["life"], h["count"],
+            "; ".join("%s %s" % (a.on.strftime("%d.%m. %H:%M"), re.sub(r"\s+", " ", a.text)) for a in ka) or None]
+
+
 def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=None, export=None, anl=None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
@@ -1284,6 +1375,7 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
         r.chemie = chemie_pruefen(r, chem_norm)
         r.problem = problemgruende(r, norm, eq)
     wartezeiten(runs)
+    kal = konz_alarme(alarms)          # 0.13.6
     ws = wb.active
     ws.title = "Laeufe"
     rows = []
@@ -1311,14 +1403,16 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
                      warte_hinweis(r),
                      "; ".join(t for n, st, t in r.chemie) or None,
                      "fehlt (1969)" if r.ende_1969 else None,
-                     "; ".join(r.ev_hinweise) or None])
+                     "; ".join(r.ev_hinweise) or None,
+                     *_hf_spalten(hf_werte(r), _konz_im_lauf(r, hf_werte(r), kal))])
     sheet(ws, ["Process-Nr", "Stoerung Nr", "Lot Loading", "Lot Unloading", "Wet Start", "Wet End", "Lose", "Rezept",
                "Wafer", "Lauf min", "Nass min", "Soll Schritte min", "Unterbrechung", "Temp-Alarm",
                "Chem-Alarm", "Res-Alarm", "Unterbrochener Schritt", "Alarme (Anlage)", "Alarmtexte",
                "H-Server Pause min", "Weiterfahrversuche", "Ergebnis", "Angehalten durch Abbruch",
                "H-Server Los empfangen",
                "H-Server entladen", "Problemlot", "Transport+Warten min", "Warten vor Trockner min",
-               "Warten laenger als ueblich", "Chemie unvollstaendig", "Wet End Anlage", "Ablauf (Ereignislog)"], rows,
+               "Warten laenger als ueblich", "Chemie unvollstaendig", "Wet End Anlage", "Ablauf (Ereignislog)",
+               *HF_KOPF], rows,
           {"Problemlot": 26, "Warten laenger als ueblich": 40, "Lot Loading": 18, "Lot Unloading": 18, "Wet Start": 18, "Wet End": 18, "Lose": 18,
            "Unterbrochener Schritt": 40, "Alarmtexte": 60, "H-Server Los empfangen": 18, "H-Server entladen": 18,
            "Weiterfahrversuche": 70, "Ergebnis": 34, "Angehalten durch Abbruch": 70,
@@ -1499,6 +1593,8 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
             "%s %s: %d%s" % (u, n, c, "" if ist_trocknung(n, eq) else " (nicht in %s)" % TROCKNUNG_DATEI)
             for (u, n), c in trockenschritte(sel).most_common(8))),
         ("Warten laenger als ueblich (Blatt Wartezeiten)", sum(1 for r in sel if warte_hinweis(r))),
+        ("HF-Konzentration im Prozesslog (Laeufe)", _hf_zusammenfassung(sel)),
+        ("Konzentrationsalarme CHB (Anlage)", _konz_zusammenfassung(sel, kal, period)),
         ("Alarme Anlage (al-*.csv)", len(a_sel)),
         ("  zugeordnet ueber Los im Alarm", sum(1 for a in a_sel if a.how == "Los im Alarm")),
         ("  zugeordnet ueber Zeitfenster", sum(1 for a in a_sel if a.run and a.how != "Los im Alarm")),
@@ -1742,36 +1838,91 @@ ROH_RE = re.compile(r"^(process|alarm|event|operation)\.\d+\.log$", re.I)     # 
 ROH_ART = {"process": "proc", "alarm": "al", "event": "ereignis", "operation": "bedienung"}
 
 
-def _csv_art(path):
-    """0.9.4: CSV nach Name oder Inhalt erkennen -> 'proc', 'al', 'export' oder None.
-    Der Name ist frei (z. B. 16-18-06-proc.csv), entscheidend ist der Anfang der Datei.
-    0.13.0: auch die Rohdateien der Anlage (Process.01.Log, Alarm.01.Log, event.01.Log, Operation.01.Log)
-    -> zusaetzlich 'ereignis' und 'bedienung'."""
-    name = os.path.basename(path).lower()
+def _kopf_art(name, kopf):
+    """0.13.5: Art einer Diskettendatei aus Name und Dateianfang (auch fuer Dateien in ZIPs)."""
+    name = os.path.basename(name).lower()
     name = re.sub(r"^.*_(?=(process|alarm|event|operation)\.\d+\.log$)", "", name)    # ZIP-Praefix
     m = ROH_RE.match(name)
     if m:
         return ROH_ART[m.group(1).lower()]
     if name.startswith(EXPORT_PREFIX):
         return "export"
+    k = kopf.replace("\r", "")
+    if "-----< Log\\Process." in k or "LotID 1," in k or re.search(r"^>\s*\n\s*LotID,", k, re.M):
+        return "proc"
+    if re.search(r",(Step Start|Step Completed|Movement Completed|Process Data Notification),40[0-9a-f]{2},", k):
+        return "ereignis"
+    if re.search(r",(CREATE Start|Log File Save|Alarm Reset),50[0-9a-f]{2},", k):
+        return "bedienung"
+    if re.search(r"^\d{4}/\d\d/\d\d,\d\d:\d\d:\d\d\s*,[^,]*,[A-Z0-9]{4},(ON|OFF)", k, re.M):
+        return "al"
+    # 0.13.5 (Thomas 08.12.): Alarmliste HDXU5 heisst z. B. xu5-261204-al.csv und sieht so aus:
+    # Dec.04.26,09:16:37:1,CSB5 chemical flow rate error,1b05,,,,,CSB5,4,,,  -> frueher nicht erkannt
+    if re.search(r"^(\d{4}/\d\d/\d\d|[A-Z][a-z]{2}\.\d\d\.\d\d),\d\d:\d\d:\d\d(:\d+)?\s*,[^,]*,[0-9A-Fa-f]{4},", k, re.M):
+        return "al"
+    if name.startswith("proc") or name.endswith(("-proc.csv", "_proc.csv")):
+        return "proc"
+    if name.startswith("al") or name.endswith(("-al.csv", "_al.csv")):
+        return "al"
+    return None
+
+
+def _csv_art(path):
+    """0.9.4: CSV nach Name oder Inhalt erkennen -> 'proc', 'al', 'export', 'ereignis', 'bedienung' oder None.
+    Der Name ist frei (z. B. 16-18-06-proc.csv, xu5-261204.csv), entscheidend ist der Anfang der Datei.
+    0.13.0: auch die Rohdateien der Anlage (Process.01.Log, Alarm.01.Log, event.01.Log, Operation.01.Log)."""
     try:
         with open(path, "r", encoding="latin-1", errors="replace") as f:
             kopf = f.read(4000)
     except OSError:
-        return None
-    if "-----< Log\\Process." in kopf or "LotID 1," in kopf or re.search(r"^>\s*\n\s*LotID,", kopf.replace("\r", ""), re.M):
-        return "proc"
-    if re.search(r",(Step Start|Step Completed|Movement Completed|Process Data Notification),40[0-9a-f]{2},", kopf):
-        return "ereignis"
-    if re.search(r",(CREATE Start|Log File Save|Alarm Reset),50[0-9a-f]{2},", kopf):
-        return "bedienung"
-    if re.search(r"^\d{4}/\d\d/\d\d,\d\d:\d\d:\d\d\s*,[^,]*,[A-Z0-9]{4},(ON|OFF)", kopf, re.M):
-        return "al"
-    if name.startswith("proc"):
-        return "proc"
-    if name.startswith("al"):
-        return "al"
-    return None
+        kopf = ""
+    return _kopf_art(path, kopf)
+
+
+# 0.13.5: Diese Dateien werden in Diskettenordnern und ZIPs nach Inhalt geprueft (frueher in ZIPs nur proc*/al*).
+DISK_ENDUNGEN = (".csv", ".txt", ".dat")
+
+
+def _disk_kandidat(name):
+    low = os.path.basename(name).lower()
+    if ROH_RE.match(low):
+        return True
+    if re.match(r"^\d{6}\.(log|lot|al)(\.gz)?$", low):      # H-Server-Dateien
+        return False
+    return low.endswith(DISK_ENDUNGEN)
+
+
+def diskette_inhalt(folder):
+    """0.13.5: Was liegt in einem Diskettenordner (auch in ZIPs)? -> Counter der Arten, fuer die Anzeige."""
+    import zipfile
+    arten = Counter()
+    try:
+        namen = sorted(os.listdir(folder))
+    except OSError:
+        return arten
+    for fn in namen:
+        full = os.path.join(folder, fn)
+        if fn.lower().endswith(".zip"):
+            try:
+                with zipfile.ZipFile(full) as z:
+                    for info in z.infolist():
+                        if info.is_dir() or not _disk_kandidat(info.filename):
+                            continue
+                        try:
+                            with z.open(info) as f:
+                                kopf = f.read(4000).decode("latin-1", "replace")
+                        except Exception:
+                            continue
+                        art = _kopf_art(info.filename, kopf)
+                        if art:
+                            arten[art] += 1
+            except (zipfile.BadZipFile, OSError):
+                pass
+        elif os.path.isfile(full) and _disk_kandidat(fn):
+            art = _csv_art(full)
+            if art:
+                arten[art] += 1
+    return arten
 
 
 def _pfade(text):
@@ -1826,7 +1977,7 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
             continue
         full = os.path.join(folder, fn)
         low = fn.lower()
-        art = _csv_art(full) if low.endswith(".csv") or ROH_RE.match(low) else None
+        art = _csv_art(full) if os.path.isfile(full) and _disk_kandidat(low) else None
         if art == "proc":
             procs.append(full)
         elif art == "al":
@@ -1839,30 +1990,22 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
             try:
                 with zipfile.ZipFile(full) as z:
                     for info in z.infolist():
-                        name = os.path.basename(info.filename).lower()
-                        roh = ROH_RE.match(name)               # 0.13.0: Process.01.Log usw. im ZIP
-                        if not name.endswith(".csv") and not roh:
-                            continue
-                        if name.endswith(("-proc.csv", "_proc.csv")):     # 0.9.4: z. B. 16-18-06-proc.csv
-                            name = "proc-" + name
-                        elif name.endswith(("-al.csv", "_al.csv")):
-                            name = "al-" + name
-                        if not roh and not name.startswith(("proc", "al") + EXPORT_PREFIX):
+                        # 0.13.5: jede CSV/TXT im ZIP nach Inhalt erkennen (HDXU5: xu5-261204.csv wurde
+                        # vorher uebergangen, weil der Name nicht mit proc beginnt)
+                        if info.is_dir() or not _disk_kandidat(info.filename):
                             continue
                         try:
                             data = z.read(info)
                         except Exception as e:  # defektes ZIP (z. B. HDXU3): Rest trotzdem lesen
                             print("  WARNUNG: %s in %s nicht lesbar (%s)" % (info.filename, fn, e))
                             continue
+                        art = _kopf_art(info.filename, data[:4000].decode("latin-1", "replace"))
+                        if not art:
+                            continue
                         target = os.path.join(tmp, "%s_%s" % (os.path.splitext(fn)[0], os.path.basename(info.filename)))
                         with open(target, "wb") as f:
                             f.write(data)
-                        if roh:
-                            {"proc": procs, "al": als}.get(ROH_ART[roh.group(1)], ereig).append(target)
-                        elif name.startswith(EXPORT_PREFIX):
-                            export.append(target)
-                        else:
-                            (procs if name.startswith("proc") else als).append(target)
+                        {"proc": procs, "al": als, "export": export}.get(art, ereig).append(target)
             except zipfile.BadZipFile:
                 print("  WARNUNG: %s ist kein lesbares ZIP" % fn)
     logs = list(_hs_liste(folder, "log").values())
@@ -1879,7 +2022,7 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
         for art, liste in (("proc", procs), ("al", als)):
             if not liste:
                 kand = [os.path.join(folder, fn) for fn in sorted(os.listdir(folder))
-                        if fn.lower().endswith(".csv") and _csv_art(os.path.join(folder, fn)) == art]
+                        if _disk_kandidat(fn) and _csv_art(os.path.join(folder, fn)) == art]
                 if len(kand) == 1:
                     liste.append(kand[0])
                     print("  (aus demselben Ordner dazugenommen: %s)" % os.path.basename(kand[0]))
@@ -1962,6 +2105,7 @@ class HRun:
         self.received, self.unload = {}, {}
         self.bath = self.stime = None
         self.events, self.held, self.alarms = [], [], []
+        self.ohne_host = None       # 0.13.4: str (Spec-Rezept, evtl. "") = Batch ohne Rezeptauswahl vom Host
 
     @property
     def nr(self):
@@ -1991,6 +2135,40 @@ class HAlarm:
             self.half = {"3": "1", "4": "1", "5": "2", "6": "2"}.get(text[3])
 
 
+# 0.13.2 (Thomas 01.12., Lessons Learned "Lot 2x gefahren" 2013: Los am selben Logpunkt nach 50 min noch einmal
+# gefahren): ein Los, das an DERSELBEN Stelle im Ablauf (Logpunkt + Opn aus "...logpt NNNN, opn NNNN" bzw.
+# "logpt:NNNN opn:NNNN") ein zweites Mal nass prozessiert wird, ist zweimal gefahren. Andere Logpunkte = normaler
+# naechster Arbeitsgang. Monitor-/Testlose laufen tage-weise immer wieder am selben Logpunkt -> nur innerhalb von
+# ZWEIMAL_STUNDEN werten, und nur bei gleichem Rezept (Monitorlose wechseln das Rezept, HDXU2 18.10.2026).
+ZWEIMAL_STUNDEN = 24
+
+
+def zweimal_gefahren(runs, logpts):
+    """Setzt r.zweimal = ["Los X schon am ... (Logpunkt L/Opn O, Rezept R)", ...] am zweiten Lauf."""
+    lp = defaultdict(list)
+    for t, los, l, o in logpts:
+        lp[los].append((t, l, o))
+    fertig = defaultdict(list)
+    for r in sorted(runs, key=lambda r: r.select):
+        r.zweimal = []
+        if not r.wet_start:
+            continue
+        for los in r.lots:
+            k = [x for x in lp.get(los, ()) if r.select - dt.timedelta(hours=2) <= x[0] <= r.wet_start + dt.timedelta(minutes=1)]
+            key = (k[-1][1], k[-1][2]) if k else None
+            for r0, key0 in fertig[los]:
+                if r.select - r0.select > dt.timedelta(hours=ZWEIMAL_STUNDEN):
+                    continue
+                if r0.recipe != r.recipe:   # Monitorlose (z. B. MTCHB2PT10 -> MTONB1PT, Opn 8800) wechseln Rezept
+                    continue
+                if key == key0:             # gleicher Logpunkt/Opn, oder beide ohne Logpunkt
+                    r.zweimal.append("%s schon am %s gefahren (%s, Rezept %s)" % (
+                        los, r0.wet_start.strftime("%d.%m. %H:%M"),
+                        "Logpunkt %s/Opn %s" % key if key else "ohne Logpunkt", r0.recipe))
+                    break
+            fertig[los].append((r, key))
+
+
 def _hs_dateien(folder, ext, days):
     for tag, fn in sorted(_hs_liste(folder, ext).items()):
         day = dt.datetime.strptime(tag, "%y%m%d")
@@ -2003,6 +2181,9 @@ def read_h_full(folder, eq, days=None, melde=None):
     alarms, open_al = [], {}
     states, sms, holds, baths, logouts, newruns = [], [], [], [], [], []
     received = {}
+    logpts = []                    # 0.13.2: (Zeit, Los, Logpunkt, Opn)
+    spec_rezept = {}               # 0.13.4: Los -> Rezept laut Spec (eingerueckte Zeile "Recipe: X, Priority")
+    lotfehler = []                 # 0.13.2: (Zeit, Lose, Text) Logout fehlgeschlagen / ppselect abgelehnt
     alev = []                      # 0.10.1: (Zeit, Code, gesetzt, Text) aus .log und .al, danach zeitlich gepaart
     n = 0
     for day, path in _hs_dateien(folder, "log", days):
@@ -2014,6 +2195,9 @@ def read_h_full(folder, eq, days=None, melde=None):
             for line in f:
                 mt = re.match(r"(\d\d):(\d\d):(\d\d): (.*)", line)
                 if not mt:
+                    ms = re.match(r"\s+(\d{6,8}): Recipe: ([^,\s]+)", line)     # 0.13.4: Rezept laut Spec
+                    if ms:
+                        spec_rezept[ms[1]] = ms[2]
                     continue
                 t = day + dt.timedelta(hours=int(mt[1]), minutes=int(mt[2]), seconds=int(mt[3]))
                 if t < last - dt.timedelta(hours=1):     # Tageswechsel innerhalb der Datei
@@ -2027,6 +2211,9 @@ def read_h_full(folder, eq, days=None, melde=None):
                 m = re.match(r"(\d{6,8}(?:-\d{6,8})*): (.*)", txt)
                 if m:
                     key, msg = m[1], m[2]
+                    ml = re.search(r"logpt:?\s*(\d+),? opn:?\s*(\d+)", msg)     # 0.13.2: Logpunkt je Los
+                    if ml and "-" not in key:
+                        logpts.append((t, key, ml[1], ml[2]))
                     r = open_.get(key)
                     m2 = re.match(r"Selecting recipe (\S+)", msg)
                     if m2 or msg.startswith("Batch process started"):
@@ -2040,6 +2227,21 @@ def read_h_full(folder, eq, days=None, melde=None):
                         else:
                             r.start = t
                         continue
+                    if r is None and (msg.startswith("Batch status=UNPROCESSED")
+                                      or msg.startswith("Batch processing started")):
+                        # 0.13.4 (Thomas 01.12.): Batch ohne Rezeptauswahl vom Host (kein "Selecting recipe",
+                        # vermutlich an der Anlage gestartet: Quali, Testlauf?) -> trotzdem als Lauf zeigen
+                        r = HRun(key, key.split("-"), t)
+                        r.received = {l: received.get(l) for l in r.lots}
+                        r.ohne_host = ", ".join(dict.fromkeys(spec_rezept[l] for l in r.lots if l in spec_rezept))
+                        open_[key] = r
+                        runs.append(r)
+                        if msg.startswith("Batch processing started"):
+                            r.wet_start = t
+                        continue
+                    if r is None and "Command runLogout failed" in msg:     # 0.13.2: Batch ohne Rezeptauswahl
+                        lotfehler.append((t, key.split("-"), "Logout fehlgeschlagen (runLogout failed)"))
+                        continue
                     if r is None:
                         if msg.startswith("Lot successfully put on hold"):
                             holds.append((t, key))
@@ -2048,6 +2250,8 @@ def read_h_full(folder, eq, days=None, melde=None):
                         r.wet_start = r.wet_start or t
                     elif msg.startswith("Batch processing completed"):
                         r.wet_end = t
+                    elif "Command runLogout failed" in msg:       # 0.13.2: Los nicht ausgeloggt
+                        lotfehler.append((t, r.lots, "Logout fehlgeschlagen (runLogout failed)"))
                     elif "process interrupt error reported" in msg:
                         r.interrupt = True
                     elif msg.startswith("Lot successfully put on hold"):
@@ -2105,6 +2309,10 @@ def read_h_full(folder, eq, days=None, melde=None):
                             nr[3] = t
                             break
                     continue
+                m = re.match(r"error: ppselect command failure\s+comment:\s*(.*)", txt)
+                if m and newruns:       # 0.13.2: Rezeptauswahl vom Host abgelehnt (z. B. CVS-Version)
+                    lotfehler.append((t, newruns[-1][1] or ["Pilot"], "PP-Select abgelehnt: " + m[1].strip()[:120]))
+                    continue
                 m = re.match(r"Logout data for lot (\d+)(?: and lot (\d+))?", txt)
                 if m:
                     logouts.append([t, [x for x in m.groups() if x], None, None, None])
@@ -2139,7 +2347,22 @@ def read_h_full(folder, eq, days=None, melde=None):
             if r.wet_end is None and r.wet_start:        # HDXU3: Logout = Prozess fertig
                 r.wet_end = t
     alarms.sort(key=lambda a: a.on)
-    return dict(runs=runs, alarms=alarms, states=states, sms=sms, holds=holds, baths=baths, days=n, dir=folder)
+    zweimal_gefahren(runs, logpts)          # 0.13.2
+    for r in runs:
+        if r.ohne_host == "":               # 0.13.4: Spec kam erst nach dem Batch-Anlegen
+            r.ohne_host = ", ".join(dict.fromkeys(spec_rezept[l] for l in r.lots if l in spec_rezept))
+    lotfehler_alle = []
+    for r in runs:
+        r.lotfehler = []
+    for t, lots, text in lotfehler:
+        cand = [r for r in runs if set(lots) & set(r.lots) and t - dt.timedelta(hours=12) <= r.select
+                <= t + dt.timedelta(minutes=5)]
+        r = max(cand, key=lambda r: r.select) if cand else None
+        if r:
+            r.lotfehler.append("%s %s" % (t.strftime("%d.%m. %H:%M"), text))
+        lotfehler_alle.append((t, lots, text, " / ".join(r.lots) if r else None))
+    return dict(runs=runs, alarms=alarms, states=states, sms=sms, holds=holds, baths=baths, days=n, dir=folder,
+                logpts=logpts, lotfehler=lotfehler_alle)
 
 
 def _pausen(states):
@@ -2436,16 +2659,32 @@ def write_h_xlsx(out, eq, h, von, bis):
                          ("Abbruch", r.interrupt or any(e.follow for e in r.events)),
                          ("Alarm", bool(r.alarms)),
                          ("Nasszeit kuerzer", bool(netto and r.recipe in norm and netto < 0.8 * norm[r.recipe] - 5)),
-                         ("Nasszeit laenger", bool(netto and r.recipe in norm and netto > 1.2 * norm[r.recipe] + 10)))
-                         if ok) or None])
+                         ("Nasszeit laenger", bool(netto and r.recipe in norm and netto > 1.2 * norm[r.recipe] + 10)),
+                         ("Los zweimal gefahren", bool(getattr(r, "zweimal", None))),
+                         ("Logout/PP-Select Fehler", bool(getattr(r, "lotfehler", None))))
+                         if ok) or None,
+                     "; ".join(getattr(r, "zweimal", None) or ()) or None,
+                     "; ".join(getattr(r, "lotfehler", None) or ()) or None,
+                     ("ohne Host (an der Anlage gestartet?)" + (", Spec-Rezept " + r.ohne_host if r.ohne_host else ""))
+                     if getattr(r, "ohne_host", None) is not None else "Host"])
     nprob = sum(1 for row in rows if row[19])
+    nzwei = sum(1 for row in rows if row[20])
+    nlogf = sum(1 for row in rows if row[21])
+    nohne = sum(1 for row in rows if row[22] != "Host")
     sheet(ws, ["Lose", "Rezept", "Los empfangen", "Batch Start", "Nass Start", "Nass Ende", "Entladen",
                "Lauf min", "Nass min", "Nass ueblich min", "Haelfte", "Abbruch-Warnung", "Stoerung Nr",
                "Alarme", "Alarmtexte", "Weiterfahrversuche", "Ergebnis", "Angehalten durch Abbruch",
-               "Nass deutlich laenger", "Problemlot"], rows,
-          {"Lose": 18, "Los empfangen": 18, "Batch Start": 18, "Nass Start": 18, "Nass Ende": 18, "Entladen": 18,
+               "Nass deutlich laenger", "Problemlot", "Zweimal gefahren", "Logout/PP-Select Fehler",
+               "Rezeptauswahl"], rows,
+          {"Zweimal gefahren": 60, "Logout/PP-Select Fehler": 60, "Lose": 18, "Los empfangen": 18, "Batch Start": 18, "Nass Start": 18, "Nass Ende": 18, "Entladen": 18,
            "Alarmtexte": 60, "Weiterfahrversuche": 80, "Ergebnis": 60, "Angehalten durch Abbruch": 70},
-          mark=lambda row: row[11] or row[12] or row[17] or row[18] or row[19])
+          mark=lambda row: row[11] or row[12] or row[17] or row[18] or row[19] or row[22] != "Host")
+
+    lf = [x for x in h.get("lotfehler", ()) if inp(x[0])]      # 0.13.2
+    if lf:
+        ws = wb.create_sheet("Logout-Fehler")
+        sheet(ws, ["Zeit", "Lose", "Meldung", "Lauf"], [[t, " / ".join(l), x, r] for t, l, x, r in lf],
+              {"Zeit": 18, "Lose": 18, "Meldung": 90, "Lauf": 18})
 
     ws = wb.create_sheet("Alarme")
     rows = []
@@ -2479,6 +2718,13 @@ def write_h_xlsx(out, eq, h, von, bis):
                 ("  davon mit Abbruch-Warnung", sum(1 for r in runs if r.interrupt)),
                 ("  davon durch Abbruch angehalten", sum(1 for r in runs if r.held)),
                 ("  Problemlots (Spalte Problemlot im Blatt Laeufe)", nprob),
+                ("  davon Los zweimal gefahren (gleicher Logpunkt, %d h)" % ZWEIMAL_STUNDEN,
+                 nzwei),
+                ("  davon ohne Rezeptauswahl vom Host (Spalte Rezeptauswahl)", nohne),
+                ("Logout fehlgeschlagen / PP-Select abgelehnt (Blatt Logout-Fehler)",
+                 "%d (davon %d keinem Lauf zuzuordnen, z. B. Batch ohne Rezeptauswahl vom Host)" % (
+                     sum(1 for x in h.get("lotfehler", ()) if inp(x[0])),
+                     sum(1 for x in h.get("lotfehler", ()) if inp(x[0]) and not x[3]))),
                 ("Alarme (H-Server)", sum(1 for a in h["alarms"] if inp(a.on))),
                 ("Stoerungen", len(events)),
                 ("  davon Prozessabbruch (processing interrupt)", len(ab)),
