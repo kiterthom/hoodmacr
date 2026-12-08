@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 # 0.9.4: openpyxl liegt im Ordner vendor bei (Firmenrechner ohne Internet/pip); ein installiertes hat Vorrang.
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor"))
 
-VERSION = "0.13.6"
+VERSION = "0.13.7"
 
 # 0.10: Browser-Oberflaeche (dns821_web.py) setzt diese beiden; leer = wie bisher.
 AUSGABE = None        # fester Ausgabeordner statt "Auswertung" (Einstellungen)
@@ -322,6 +322,8 @@ def read_alarms(path):
         for raw in f:
             p = [x.strip() for x in raw.rstrip("\r\n").split(",")]
             if len(p) < 4 or not p[0]:
+                continue
+            if _dt(p[0], p[1]) is None:   # 0.13.7: HDXU2 hat Zeilen mit 1988/01/01 (Uhr nach Neustart nicht gestellt)
                 continue
             rows.append(p)
     alarms = []

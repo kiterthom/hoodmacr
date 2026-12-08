@@ -1,5 +1,11 @@
 # DNS821 0.13.6
 
+
+## 0.13.7 (08.12.2026)
+* Alarmliste HDXU2 (Diskette 16-18-06-al.csv) brach ab: Zeilen mit Datum 1988/01/01 (Anlagenuhr nach Neustart nicht gestellt)
+  werden jetzt uebersprungen. Geprueft mit sammlung-261107 hdxu2: 86 Laeufe, 68 mit HF-Konzentration
+  (CHB1 5,80-6,08 %, CHB2 5,86-6,17 %), 14 Anlagenalarme wie mit 0.9.4.
+
 ## So geht es (kurz)
 1. ZIP **entpacken** (Rechtsklick auf DNS821-0.13.6.zip > Alle extrahieren). Nicht im ZIP doppelklicken.
 2. Im entpackten Ordner **DNS821.bat** doppelklicken. Ein schwarzes Fenster geht auf und der Browser zeigt
