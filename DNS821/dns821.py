@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 # 0.9.4: openpyxl liegt im Ordner vendor bei (Firmenrechner ohne Internet/pip); ein installiertes hat Vorrang.
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor"))
 
-VERSION = "0.13.5"
+VERSION = "0.13.6"
 
 # 0.10: Browser-Oberflaeche (dns821_web.py) setzt diese beiden; leer = wie bisher.
 AUSGABE = None        # fester Ausgabeordner statt "Auswertung" (Einstellungen)
@@ -1275,7 +1275,22 @@ EXCEL_MAX = 1000000
 
 
 HF_KOPF = ["HF Becken", "HF Unit-Rezept", "HF-Konz. Start %", "HF-Konz. Mittel %", "HF-Konz. Min %",
-           "HF-Konz. Max %", "HF Badalter min", "HF Laeufe seit Badwechsel"]
+           "HF-Konz. Max %", "HF Badalter min", "HF Laeufe seit Badwechsel", "HF-Konz.-Alarme im Lauf"]
+
+
+def konz_alarme(alarms):
+    """0.13.6: Konzentrationsalarme der CHB (CHB2 concentration L/LL/H/HH error). HDXU4/HDXU5 schreiben keine
+    HF-Konzentration ins Prozesslog, diese Alarme sind dort der einzige Hinweis auf die Konzentration."""
+    return [a for a in alarms if a.on and "concentration" in (a.text or "").lower() and (a.unit or a.text[:4]).upper().startswith("CH")]
+
+
+def _konz_im_lauf(r, h, kal):
+    """Konzentrationsalarme im HF-Becken des Laufs zwischen Wet Start und Wet End (bzw. Unload)."""
+    if not h or not r.wet_start:
+        return []
+    ende = r.wet_end or r.unload or (r.wet_start + dt.timedelta(hours=2))
+    b = (h["becken"] or "").upper()
+    return [a for a in kal if r.wet_start <= a.on <= ende and (a.unit or a.text[:4]).upper().startswith(b[:4])]
 
 
 def _hf_zusammenfassung(sel):
@@ -1293,14 +1308,25 @@ def _hf_zusammenfassung(sel):
     teile = ["%s: %d Laeufe, %.2f-%.2f %% (Median %.2f)" % (b, len(v), min(v), max(v), statistics.median(v))
              for b, v in sorted(je.items())]
     if ohne:
-        teile.append("%d HF-Laeufe ohne Konzentration (Anlage schreibt keine, z. B. HDXU5)" % ohne)
+        teile.append("%d HF-Laeufe ohne Konzentration (Anlage schreibt keine, z. B. HDXU4/HDXU5)" % ohne)
     return "; ".join(teile) or "keine HF-Laeufe"
 
 
-def _hf_spalten(h):
+def _konz_zusammenfassung(sel, kal, period):
+    im = [a for a in kal if period[0] <= a.on < period[1]]
+    if not im:
+        return 0
+    je = Counter(re.sub(r"\s+", " ", a.text).replace(" error", "") for a in im)
+    lauf = {id(a) for r in sel for a in _konz_im_lauf(r, hf_werte(r), im)}
+    return "%d (%s); davon %d waehrend eines HF-Laufs im selben Becken" % (
+        len(im), ", ".join("%s %d" % kv for kv in sorted(je.items())), len(lauf))
+
+
+def _hf_spalten(h, ka=()):
     if not h:
         return [None] * len(HF_KOPF)
-    return [h["becken"], h["rezept"], h["start"], h["mittel"], h["min"], h["max"], h["life"], h["count"]]
+    return [h["becken"], h["rezept"], h["start"], h["mittel"], h["min"], h["max"], h["life"], h["count"],
+            "; ".join("%s %s" % (a.on.strftime("%d.%m. %H:%M"), re.sub(r"\s+", " ", a.text)) for a in ka) or None]
 
 
 def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=None, export=None, anl=None):
@@ -1347,6 +1373,7 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
         r.chemie = chemie_pruefen(r, chem_norm)
         r.problem = problemgruende(r, norm, eq)
     wartezeiten(runs)
+    kal = konz_alarme(alarms)          # 0.13.6
     ws = wb.active
     ws.title = "Laeufe"
     rows = []
@@ -1375,7 +1402,7 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
                      "; ".join(t for n, st, t in r.chemie) or None,
                      "fehlt (1969)" if r.ende_1969 else None,
                      "; ".join(r.ev_hinweise) or None,
-                     *_hf_spalten(hf_werte(r))])
+                     *_hf_spalten(hf_werte(r), _konz_im_lauf(r, hf_werte(r), kal))])
     sheet(ws, ["Process-Nr", "Stoerung Nr", "Lot Loading", "Lot Unloading", "Wet Start", "Wet End", "Lose", "Rezept",
                "Wafer", "Lauf min", "Nass min", "Soll Schritte min", "Unterbrechung", "Temp-Alarm",
                "Chem-Alarm", "Res-Alarm", "Unterbrochener Schritt", "Alarme (Anlage)", "Alarmtexte",
@@ -1565,6 +1592,7 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
             for (u, n), c in trockenschritte(sel).most_common(8))),
         ("Warten laenger als ueblich (Blatt Wartezeiten)", sum(1 for r in sel if warte_hinweis(r))),
         ("HF-Konzentration im Prozesslog (Laeufe)", _hf_zusammenfassung(sel)),
+        ("Konzentrationsalarme CHB (Anlage)", _konz_zusammenfassung(sel, kal, period)),
         ("Alarme Anlage (al-*.csv)", len(a_sel)),
         ("  zugeordnet ueber Los im Alarm", sum(1 for a in a_sel if a.how == "Los im Alarm")),
         ("  zugeordnet ueber Zeitfenster", sum(1 for a in a_sel if a.run and a.how != "Los im Alarm")),

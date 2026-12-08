@@ -1,7 +1,7 @@
-# DNS821 0.13.5
+# DNS821 0.13.6
 
 ## So geht es (kurz)
-1. ZIP **entpacken** (Rechtsklick auf DNS821-0.13.5.zip > Alle extrahieren). Nicht im ZIP doppelklicken.
+1. ZIP **entpacken** (Rechtsklick auf DNS821-0.13.6.zip > Alle extrahieren). Nicht im ZIP doppelklicken.
 2. Im entpackten Ordner **DNS821.bat** doppelklicken. Ein schwarzes Fenster geht auf und der Browser zeigt
    die Bedienung (gleich aufgebaut wie makro3). Das schwarze Fenster offen lassen, solange man auswertet.
 3. Links die **Anlage** anklicken (HDXU1 ... HDXN2 oder "alle"). Darunter steht, fuer welche Tage es
@@ -426,3 +426,13 @@ Thomas 01.12.: sichtbar machen (vermutlich Qualifikationen, Testlaeufe o. ae.).
   Der H-Server hat keine HF-Konzentration. Ohne Diskette gibt es die Spalten also nicht mit Werten.
 - HDXU4: Es gab noch kein Beispiel fuer Diskettendaten. Wenn sie weiter nicht erkannt werden, bitte ein
   Beispiel mitbringen.
+
+## Neu in 0.13.6 (08.12.2026): HDXU4 geprueft, Konzentrationsalarme
+- HDXU4-Diskette (Temp.zip mit proc-xu4-261208.csv und al-xu4-261208.csv, 21.11.-08.12., 456 Laeufe)
+  wird richtig gelesen. Sie hat dasselbe Format wie HDXU5.
+- **HDXU4 schreibt ebenfalls keine HF-Konzentration** ins Prozesslog (im CHB nur Temperatur, Badalter,
+  Laeufe seit Badwechsel). Die Konz.-Spalten bleiben dort leer.
+- Neu: Spalte **HF-Konz.-Alarme im Lauf** im Blatt Laeufe. Das sind die Alarme "CHBx concentration
+  L/LL/H/HH error" im HF-Becken des Laufs zwischen Wet Start und Wet End. Im Blatt Abgleich steht, wie viele
+  Konzentrationsalarme es im Zeitraum gab und wie viele davon waehrend eines HF-Laufs kamen.
+  HDXU4 21.11.-08.12.: 9 Konzentrationsalarme, keiner waehrend eines HF-Laufs.
