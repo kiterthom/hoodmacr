@@ -1,4 +1,15 @@
-# DNS821 0.13.6
+# DNS821 0.14.0
+
+## 0.14.0 (19.12.2026) - gleicher Auswertestand wie DNS821 in makro3 (makro3/dns/dns821.py)
+* HDXU1-Rohdateien direkt lesbar: Process.NNNN.Log ohne Kopfzeile (Lauf beginnt bei "LotID 1"), ALARM_1.Log ohne
+  Textspalte (Text aus dns821_alarme.csv). Vorher 0 Laeufe und Absturz.
+* compund.csv und trace-chb1.csv (ohne Datum im Namen) gelten als Vollexport; geteilte ZIPs X.zip.001, .002 ...
+  werden selbst zusammengesetzt.
+* Neue Spalten: "Rezept ganz gefahren?" (Laeufe, Problemlots), "Schritt gelaufen?" (Schritte).
+* Protokollluecke: fehlt ein Chemie-Schritt im Prozesslog, war der Lauf aber so lange nass wie ueblich und ohne Abbruch,
+  heisst es "Protokollluecke?" statt "Chemie unvollstaendig" (HDXU1 Lauf 7817, 16.12.2026).
+* Geprueft (makro3): HDXU1 gegen HDXU1_261215-261216.xlsx alle fertigen Laeufe gleich; HDXU5 10./11.12. Zelle fuer Zelle
+  wie 0.13.7. Hier nachgeprueft: HDXU1-Rohdaten 06.-16.12. -> 400 Laeufe.
 
 
 ## 0.13.7 (08.12.2026)
@@ -7,7 +18,7 @@
   (CHB1 5,80-6,08 %, CHB2 5,86-6,17 %), 14 Anlagenalarme wie mit 0.9.4.
 
 ## So geht es (kurz)
-1. ZIP **entpacken** (Rechtsklick auf DNS821-0.13.6.zip > Alle extrahieren). Nicht im ZIP doppelklicken.
+1. ZIP **entpacken** (Rechtsklick auf DNS821-0.14.0.zip > Alle extrahieren). Nicht im ZIP doppelklicken.
 2. Im entpackten Ordner **DNS821.bat** doppelklicken. Ein schwarzes Fenster geht auf und der Browser zeigt
    die Bedienung (gleich aufgebaut wie makro3). Das schwarze Fenster offen lassen, solange man auswertet.
 3. Links die **Anlage** anklicken (HDXU1 ... HDXN2 oder "alle"). Darunter steht, fuer welche Tage es
