@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 # 0.9.4: openpyxl liegt im Ordner vendor bei (Firmenrechner ohne Internet/pip); ein installiertes hat Vorrang.
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor"))
 
-VERSION = "0.13.7"
+VERSION = "0.14.0"
 
 # 0.10: Browser-Oberflaeche (dns821_web.py) setzt diese beiden; leer = wie bisher.
 AUSGABE = None        # fester Ausgabeordner statt "Auswertung" (Einstellungen)
@@ -147,17 +147,26 @@ def read_proc(path):
     """Alle drei Formate: XU1/XU3 (Top/Bottom), XN (+Flow Step Start/End), XU5 (alt, '>')."""
     runs = []
     run = fs = us = None
+    kopf = False            # Lauf hat eine Kopfzeile ("Top -----" oder ">")
     with open(path, encoding="latin-1") as f:
         for raw in f:
             line = raw.rstrip("\r\n")
             p = [x.strip() for x in line.split(",")]
             key = p[0]
+            if key == "LotID 1" and not kopf:
+                # 19.12.2026: Rohdatei der Anlage (HDXU1 rohdaten\Process.7427.Log) = ein Lauf ohne Kopfzeile
+                run = Run()
+                m = re.search(r"Process\.(\d+)\.Log$", path, re.I)
+                run.nr = int(m.group(1)) if m else None
+                runs.append(run)
+                fs = us = None
             if key.startswith("Top -----") or key == ">":
                 run = Run()
                 m = re.search(r"Process\.(\d+)\.Log", key)
                 run.nr = int(m.group(1)) if m else None
                 runs.append(run)
                 fs = us = None
+                kopf = True
                 continue
             if run is None or key.startswith("Bottom"):
                 continue
@@ -325,6 +334,8 @@ def read_alarms(path):
                 continue
             if _dt(p[0], p[1]) is None:   # 0.13.7: HDXU2 hat Zeilen mit 1988/01/01 (Uhr nach Neustart nicht gestellt)
                 continue
+            if p[3] in ("ON", "OFF"):     # 19.12.2026: Rohdatei ALARM_1.Log (HDXU1) hat keinen Alarmtext
+                p.insert(2, alarm_info(p[2])[0] or "")
             rows.append(p)
     alarms = []
     if rows and rows[0][4] in ("ON", "OFF"):          # XU1/XU3/XN: ON/OFF-Paare
@@ -1134,7 +1145,8 @@ def problemgruende(r, norm, eq=None):
     g = []
     fertig = bool(r.wet_end or r.unload)
     if r.chemie:                 # 0.13.0: geplante Chemie nicht (fertig) gelaufen - wichtigster Grund
-        g.append(("Chemie", "; ".join(t for n, st, t in r.chemie)))
+        g.append(("Protokoll" if all(st == LUECKE for n, st, t in r.chemie) else "Chemie",
+                  "; ".join(t for n, st, t in r.chemie)))
     if r.ende_1969:              # 0.13.0
         g.append(("Lauf unvollstaendig", "Wet Process End nicht geschrieben (Anlage: 31.12.1969) - Lauf nicht "
                   "regulaer beendet, z. B. Automatik verlassen" + ("; " + "; ".join(r.ev_hinweise) if r.ev_hinweise else "")))
@@ -1188,12 +1200,69 @@ def problemgruende(r, norm, eq=None):
     return g
 
 
+LUECKE = "nicht im Protokoll"
+
+
+def protokollluecken(runs):
+    """19.12.2026 (HDXU1 Lauf 7817, 16.12.2026): Ein Chemie-Schritt fehlt im Prozesslog, der Lauf war aber so lange nass
+    wie ueblich und ohne Abbruch -> nur das Protokoll hat eine Luecke (Badtemperatur zeigte, dass SC1 lief)."""
+    def nass(r):
+        return (r.wet_end - r.wet_start).total_seconds() / 60 if r.wet_end and r.wet_start else None
+    nz = defaultdict(list)
+    for r in runs:
+        if nass(r) and not r.chemie and not any(fs.aborted for fs in r.steps):
+            nz[r.recipe].append(nass(r))
+    for r in runs:
+        if not r.chemie or any(fs.aborted for fs in r.steps) or r.ende_1969 or len(nz[r.recipe]) < 3 or not nass(r):
+            continue
+        ueb = statistics.median(nz[r.recipe])
+        if all(st == "fehlt" for n, st, t in r.chemie) and nass(r) >= ueb - 3:
+            r.chemie = [(n, LUECKE, "%s steht nicht im Prozesslog, Nasszeit aber wie ueblich (%.1f min, ueblich %.1f): "
+                         "vermutlich nur Protokollluecke, bitte pruefen" % (n, nass(r), ueb)) for n, st, t in r.chemie]
+
+
+def gefahren(r, norm=None):
+    """19.12.2026 (Thomas, HDXU5): Klartext, ob das Rezept am Ende ganz gefahren wurde. Das Blatt Laeufe nannte nur den
+    Abbruch, das Blatt Schritte zeigte alle Schritte - das sah widerspruechlich aus."""
+    if not (r.wet_end or r.unload):
+        return "laeuft noch / kein Ende im Prozesslog"
+    if not r.steps:
+        return "unklar - keine Schritte im Prozesslog"
+    if r.chemie and all(st == LUECKE for n, st, t in r.chemie):
+        return "pruefen - " + "; ".join(t for n, st, t in r.chemie)
+    grund = [t for n, st, t in r.chemie]
+    letzte = {}
+    for fs in r.steps:
+        if fs.no:
+            letzte[fs.no] = fs
+    grund += [fs.label() + " abgebrochen und nicht fertig wiederholt" for fs in letzte.values() if fs.aborted]
+    if r.ende_1969:
+        grund.append("Lauf nicht regulaer beendet")
+    if grund:
+        return "NEIN - " + "; ".join(dict.fromkeys(grund))
+    soll = (norm or {}).get(r.recipe)
+    fehlt = [x for x in soll or () if x not in set(_folge(r))]
+    if fehlt:
+        return "pruefen - anders als ueblich, fehlt: " + ", ".join("%02d %s %s" % x for x in fehlt)
+    if r.interrupts:
+        return "ja, nach Unterbrechung (wiederholt: %s)" % ", ".join(dict.fromkeys(fs.label() for fs, us in r.interrupts))
+    return "ja"
+
+
+def schritt_ergebnis(us):
+    if us.get("interrupt"):
+        return "abgebrochen"
+    return "gelaufen" if us.get("time") else "nicht gelaufen"
+
+
 def einstufung(g):
     """Kurze Einstufung fuer Filter/Sortierung (Thomas 22.11.: abgebrochen mit Alarm | Schrittzahl | Trocknung)."""
     art = {a for a, t in g}
     out = []
     if "Chemie" in art:              # 0.13.0
         out.append("Chemie unvollstaendig")
+    if "Protokoll" in art:
+        out.append("Protokollluecke?")
     if "Lauf unvollstaendig" in art:
         out.append("Lauf nicht beendet")
     if "Abbruch" in art:
@@ -1331,6 +1400,23 @@ def _hf_spalten(h, ka=()):
             "; ".join("%s %s" % (a.on.strftime("%d.%m. %H:%M"), re.sub(r"\s+", " ", a.text)) for a in ka) or None]
 
 
+def _spalte_vor(ws, nach):
+    """Letzte Spalte direkt hinter die Spalte `nach` setzen (Werte, Farben, Breiten)."""
+    from copy import copy
+    from openpyxl.utils import get_column_letter as L
+    ziel = [c.value for c in ws[1]].index(nach) + 2
+    n = ws.max_column
+    br = [ws.column_dimensions[L(i)].width for i in range(1, n + 1)]
+    br.insert(ziel - 1, br.pop())
+    for i, b in enumerate(br, 1):
+        ws.column_dimensions[L(i)].width = b
+    for row in ws.iter_rows():
+        werte = [(c.value, copy(c._style)) for c in row]
+        werte.insert(ziel - 1, werte.pop())
+        for c, (v, s) in zip(row, werte):
+            c.value, c._style = v, s
+
+
 def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=None, export=None, anl=None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
@@ -1373,6 +1459,8 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
     chem_norm = chemie_normal(runs)          # 0.13.0
     for r in runs:
         r.chemie = chemie_pruefen(r, chem_norm)
+    protokollluecken(runs)
+    for r in runs:
         r.problem = problemgruende(r, norm, eq)
     wartezeiten(runs)
     kal = konz_alarme(alarms)          # 0.13.6
@@ -1404,7 +1492,7 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
                      "; ".join(t for n, st, t in r.chemie) or None,
                      "fehlt (1969)" if r.ende_1969 else None,
                      "; ".join(r.ev_hinweise) or None,
-                     *_hf_spalten(hf_werte(r), _konz_im_lauf(r, hf_werte(r), kal))])
+                     *_hf_spalten(hf_werte(r), _konz_im_lauf(r, hf_werte(r), kal)), gefahren(r, norm)])
     sheet(ws, ["Process-Nr", "Stoerung Nr", "Lot Loading", "Lot Unloading", "Wet Start", "Wet End", "Lose", "Rezept",
                "Wafer", "Lauf min", "Nass min", "Soll Schritte min", "Unterbrechung", "Temp-Alarm",
                "Chem-Alarm", "Res-Alarm", "Unterbrochener Schritt", "Alarme (Anlage)", "Alarmtexte",
@@ -1412,8 +1500,8 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
                "H-Server Los empfangen",
                "H-Server entladen", "Problemlot", "Transport+Warten min", "Warten vor Trockner min",
                "Warten laenger als ueblich", "Chemie unvollstaendig", "Wet End Anlage", "Ablauf (Ereignislog)",
-               *HF_KOPF], rows,
-          {"Problemlot": 26, "Warten laenger als ueblich": 40, "Lot Loading": 18, "Lot Unloading": 18, "Wet Start": 18, "Wet End": 18, "Lose": 18,
+               *HF_KOPF, "Rezept ganz gefahren?"], rows,
+          {"Rezept ganz gefahren?": 60, "Problemlot": 26, "Warten laenger als ueblich": 40, "Lot Loading": 18, "Lot Unloading": 18, "Wet Start": 18, "Wet End": 18, "Lose": 18,
            "Unterbrochener Schritt": 40, "Alarmtexte": 60, "H-Server Los empfangen": 18, "H-Server entladen": 18,
            "Weiterfahrversuche": 70, "Ergebnis": 34, "Angehalten durch Abbruch": 70,
            "Chemie unvollstaendig": 50, "Ablauf (Ereignislog)": 70},
@@ -1454,11 +1542,11 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
                              int(bool(us.get("interrupt"))), int(bool(us.get("temp_alarm"))),
                              int(bool(us.get("chem_alarm"))), int(bool(us.get("res_alarm"))),
                              _num(((us.get("temp") or []) + [None] * 5)[4]),
-                             *[_cell(us, k, i) for k, i in EXTRA]])
+                             *[_cell(us, k, i) for k, i in EXTRA], schritt_ergebnis(us)])
     sheet(ws, ["Process-Nr", "Lose", "Rezept", "Flow-Schritt", "Versuch", "Becken", "Unit-Rezept", "Start", "Ende",
                "Zeit geschaetzt", "Unit-Schritt", "Inhalt", "Dauer", "T Start", "T Max", "T Min", "T Mittel",
                "Unterbr.", "Temp-Al.", "Chem-Al.", "Res-Al.", "T Streuung",
-               *[h for (k, i), h in zip(EXTRA, EXTRA_HEAD)]], rows,
+               *[h for (k, i), h in zip(EXTRA, EXTRA_HEAD)], "Schritt gelaufen?"], rows,
           {"Start": 18, "Ende": 18, "Unit-Rezept": 20, "Inhalt": 24},
           mark=lambda row: row[4] > 1 or row[17] or row[18] or row[19] or row[20])
 
@@ -1518,12 +1606,12 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
                      r.steps[-1].recipe if r.steps else None,
                      "; ".join("%s: %s" % (a, t) for a, t in g),
                      "; ".join(x["result"] for x in rt) or None, held_text(r) or None,
-                     "; ".join(r.ev_hinweise) or None])
+                     "; ".join(r.ev_hinweise) or None, gefahren(r, norm)])
     sheet(ws, ["Process-Nr", "Lot Loading", "Wet End", "Lose", "Rezept", "Einstufung", "Chemie unvollstaendig",
                *arten,
                "Schritte normal", "Schritte gefahren", "Letzter Schritt (Trocknung)", "Details", "Ergebnis",
-               "Angehalten durch Abbruch", "Ablauf (Ereignislog)"], rows,
-          {"Lot Loading": 18, "Wet End": 18, "Lose": 18, "Einstufung": 30, "Letzter Schritt (Trocknung)": 22,
+               "Angehalten durch Abbruch", "Ablauf (Ereignislog)", "Rezept ganz gefahren?"], rows,
+          {"Rezept ganz gefahren?": 60, "Lot Loading": 18, "Wet End": 18, "Lose": 18, "Einstufung": 30, "Letzter Schritt (Trocknung)": 22,
            "Details": 90, "Ergebnis": 40, "Angehalten durch Abbruch": 50, "Chemie unvollstaendig": 50,
            "Ablauf (Ereignislog)": 70},
           mark=lambda row: row[6])
@@ -1621,6 +1709,9 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
     ws.column_dimensions["B"].width = 30
     for c in ws["A"]:
         c.font = bold
+    _spalte_vor(wb["Laeufe"], "Rezept")
+    _spalte_vor(wb["Problemlots"], "Einstufung")
+    _spalte_vor(wb["Schritte"], "Inhalt")
     for row in wb["Laeufe"].iter_rows(min_row=2):
         for c in row:
             if isinstance(c.value, dt.datetime):
@@ -1842,6 +1933,8 @@ def _kopf_art(name, kopf):
     """0.13.5: Art einer Diskettendatei aus Name und Dateianfang (auch fuer Dateien in ZIPs)."""
     name = os.path.basename(name).lower()
     name = re.sub(r"^.*_(?=(process|alarm|event|operation)\.\d+\.log$)", "", name)    # ZIP-Praefix
+    if re.search(r"alarm_\d+\.log$", name):        # 19.12.2026: Rohdatei HDXU1 (ALARM_1.Log)
+        return "al"
     m = ROH_RE.match(name)
     if m:
         return ROH_ART[m.group(1).lower()]
@@ -1885,7 +1978,7 @@ DISK_ENDUNGEN = (".csv", ".txt", ".dat")
 
 def _disk_kandidat(name):
     low = os.path.basename(name).lower()
-    if ROH_RE.match(low):
+    if ROH_RE.match(low) or re.match(r"alarm_\d+\.log$", low):
         return True
     if re.match(r"^\d{6}\.(log|lot|al)(\.gz)?$", low):      # H-Server-Dateien
         return False
@@ -1952,6 +2045,29 @@ def _anlage_aus_pfad(path):
     return None
 
 
+def _geteilte_zips(folder, tmp):
+    """19.12.2026: X.zip.001, .002 ... (fuer Disketten geteilt) zusammensetzen -> [(Name, Pfad)]; fertiges X.zip geht vor."""
+    out, teile = [], defaultdict(dict)
+    for fn in os.listdir(folder):
+        m = re.match(r"(.+\.zip)\.(\d{3})$", fn, re.I)
+        if m:
+            teile[m[1]][int(m[2])] = os.path.join(folder, fn)
+    for name, t in sorted(teile.items()):
+        if os.path.exists(os.path.join(folder, name)):
+            continue
+        if sorted(t) != list(range(1, len(t) + 1)):
+            print("  WARNUNG: von %s fehlt ein Teil (vorhanden: %s)" % (name, ", ".join("%03d" % i for i in sorted(t))))
+            continue
+        ziel = os.path.join(tmp, name)
+        with open(ziel, "wb") as f:
+            for i in sorted(t):
+                with open(t[i], "rb") as q:
+                    f.write(q.read())
+        print("  %s aus %d Teilen zusammengesetzt" % (name, len(t)))
+        out.append((name, ziel))
+    return out
+
+
 def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=None):
     """Alles in einem Anlagenordner finden (auch in ZIPs) und auswerten.
     dateien: nur diese Diskettendateien (ins Fenster gezogen), folder = ihr Ordner."""
@@ -1972,10 +2088,11 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
         for d in dateien:
             if not d.lower().endswith(".zip") and _csv_art(d) is None:
                 print("  HINWEIS: %s ist weder Prozesslog noch Alarmliste der Anlage, wird nicht benutzt." % os.path.basename(d))
-    for fn in sorted(os.listdir(folder)):
+    quellen = [(fn, os.path.join(folder, fn)) for fn in sorted(os.listdir(folder))]
+    quellen += _geteilte_zips(folder, tmp) if namen is None else []
+    for fn, full in quellen:
         if namen is not None and os.path.normcase(os.path.join(folder, fn)) not in namen:
             continue
-        full = os.path.join(folder, fn)
         low = fn.lower()
         art = _csv_art(full) if os.path.isfile(full) and _disk_kandidat(low) else None
         if art == "proc":
@@ -2027,7 +2144,8 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
                     liste.append(kand[0])
                     print("  (aus demselben Ordner dazugenommen: %s)" % os.path.basename(kand[0]))
     print("Anlage:            %s" % eq)
-    print("Prozesslog (proc): %s" % (", ".join(os.path.basename(p) for p in procs) or "-- keins --"))
+    print("Prozesslog (proc): %s" % ("%d Dateien (%s ... %s)" % (len(procs), os.path.basename(procs[0]), os.path.basename(
+        procs[-1])) if len(procs) > 5 else ", ".join(os.path.basename(p) for p in procs) or "-- keins --"))
     print("Alarme Anlage (al):%s" % (" " + ", ".join(os.path.basename(p) for p in als) if als else " -- keine --"))
     if ereig:
         print("Ereignislog Anlage:  %s" % ", ".join(os.path.basename(p) for p in ereig))
@@ -2053,6 +2171,8 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
     runs, alarms = lese_anlage(procs, als)
     anl = lese_ereignislog(ereig) if ereig else None
     loads = [r.load for r in runs if r.load]
+    if not loads:
+        raise SystemExit("In den Prozesslog-Dateien wurde kein Lauf gefunden (unbekanntes Format).")
     print("Prozesslog enthaelt %d Laeufe vom %s bis %s" % (
         len(runs), min(loads).strftime("%d.%m.%Y"), max(loads).strftime("%d.%m.%Y")))
     if frage and von is None and bis is None:
@@ -3273,7 +3393,7 @@ def _spalte(n):
 #   compound-*.csv             Ereignisse + Bedienung + Alarme zusammen (Zustaende, Pausen, Programmstart HOST/hood)
 #   oper-*.csv / event-*.csv   Teilmengen von compound (werden nur gelesen, wenn compound fehlt)
 # Zeiten = Anlagenuhr (wie proc-*.csv). host-comm-*.csv (HDXU1: nur 2020) und Recipe/Current werden nicht gelesen.
-EXPORT_PREFIX = ("trace-", "temp-trace-", "compound-", "oper-", "event-")
+EXPORT_PREFIX = ("trace-", "temp-trace-", "compound-", "compund", "oper-", "event-")   # compund.csv: Schreibweise HDXU1
 BECKEN_TRACE = {"c1": "CHB1", "c2": "CHB2", "o1": "ONB1", "o2": "ONB2", "lpd": "LPD"}
 # Ereignisse ohne Aussage (Port-Meldungen je Lauf) - nicht im Blatt Ereignisse
 EREIGNIS_LEISE = re.compile(r"^(Inport|Outport|Start ready|Wet process (start|end)|Loading start|Lot unloading)", re.I)
@@ -3306,11 +3426,11 @@ def _zahl(x):
 def lese_export(paths):
     """{'trace': {Becken: [(t, werte)]}, 'temp': {Becken: [(t, ist, soll, ober, unter)]}, 'ereignisse': [(t, code, text, rest)]}"""
     ex = {"trace": {}, "temp": {}, "ereignisse": [], "dateien": []}
-    comp = [p for p in paths if os.path.basename(p).lower().split("_")[-1].startswith("compound-")]
+    comp = [p for p in paths if os.path.basename(p).lower().split("_")[-1].startswith(("compound-", "compund"))]
     for p in paths:
         name = os.path.basename(p).lower()
         name = name[name.find(next((x for x in ("temp-trace-",) + EXPORT_PREFIX if x in name), "")):]   # ZIP-Praefix weg
-        m = re.match(r"(temp-)?trace-([a-z0-9]+)-", name)
+        m = re.match(r"(temp-)?trace-([a-z0-9]+)(?:-|\.csv$)", name)
         if m:
             becken = BECKEN_TRACE.get(m[2], m[2].upper())
             if m[1]:
@@ -3320,7 +3440,7 @@ def lese_export(paths):
                 ex["trace"].setdefault(becken, []).extend(_export_rows(p))
             ex["dateien"].append(os.path.basename(p))
             continue
-        if name.startswith("compound-") or (not comp and name.startswith(("oper-", "event-"))):
+        if name.startswith(("compound-", "compund")) or (not comp and name.startswith(("oper-", "event-"))):
             for t, w in _export_rows(p):
                 ex["ereignisse"].append((t, w[1] if len(w) > 1 else "", w[0], [x for x in w[2:] if x]))
             ex["dateien"].append(os.path.basename(p))
