@@ -203,6 +203,7 @@ class Web:
             alt = sys.stdout
             out = _Out(self.buf)
             sys.stdout = out
+            dns821.NACHLIEFERUNG.clear()       # 0.15.0
             try:
                 self.status = "läuft: %s %s" % (anlage, "%s–%s" % (von.strftime("%d.%m."), bis.strftime("%d.%m.")) if von else "alles")
                 print("Auswertung %s, Zeitraum %s%s" % (
@@ -216,7 +217,9 @@ class Web:
                 if not outs:
                     raise SystemExit("Keine Ergebnisdatei entstanden (siehe Protokoll).")
                 self.result = {"ok": True, "files": outs,
-                               "seconds": round((dt.datetime.now() - t0).total_seconds(), 1)}
+                               "seconds": round((dt.datetime.now() - t0).total_seconds(), 1),
+                               "nachlieferung": [dns821.nachlieferung_text(it) for it in dns821.NACHLIEFERUNG],
+                               "nachl_geprueft": any(dns821.nachlieferung_noetig(a) for a in names)}
                 if self.st.auto_open and sys.platform.startswith("win"):
                     try:
                         os.startfile(outs[0])      # noqa

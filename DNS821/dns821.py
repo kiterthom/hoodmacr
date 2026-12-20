@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 # 0.9.4: openpyxl liegt im Ordner vendor bei (Firmenrechner ohne Internet/pip); ein installiertes hat Vorrang.
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor"))
 
-VERSION = "0.14.0"
+VERSION = "0.15.0"
 
 # 0.10: Browser-Oberflaeche (dns821_web.py) setzt diese beiden; leer = wie bisher.
 AUSGABE = None        # fester Ausgabeordner statt "Auswertung" (Einstellungen)
@@ -1417,7 +1417,8 @@ def _spalte_vor(ws, nach):
             c.value, c._style = v, s
 
 
-def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=None, export=None, anl=None):
+def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=None, export=None, anl=None, nachl=None):
+    """nachl (0.15.0): Liste der Nachlieferungs-Anforderungen; wird hier um unklare Laeufe ergaenzt und zusammengefasst."""
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -1460,6 +1461,9 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
     for r in runs:
         r.chemie = chemie_pruefen(r, chem_norm)
     protokollluecken(runs)
+    if nachl is not None:                     # 0.15.0
+        nachl.extend(nachlieferung_laeufe(eq, sel, norm, export))
+        nachl[:] = nachlieferung_zusammenfassen(nachl)
     for r in runs:
         r.problem = problemgruende(r, norm, eq)
     wartezeiten(runs)
@@ -1694,7 +1698,8 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
         ("Laeufe mit H-Server-Losmeldung", sum(1 for r in sel if r.hs and r.hs.get("hs_lot"))),
         ("  davon ohne Barcode (Zeit aus .lot)", sum(1 for r in sel if r.hs and r.hs.get("ohne_barcode"))),
         ("DNS821-Version", VERSION),
-    ]
+    ] + ([("Nachlieferung (0.15.0)", "%d Anforderungen, siehe Blatt Nachlieferung" % len(nachl) if nachl
+           else "keine noetig")] if nachl is not None else [])
     if anl:
         info += [("Ereignislog Anlage (event/Operation.NN.Log)", "%s bis %s, %d Meldungen" % (
                      anl["von"].strftime("%d.%m.%y %H:%M"), anl["bis"].strftime("%d.%m.%y %H:%M"), len(anl["ev"]))
@@ -1767,6 +1772,8 @@ def write_xlsx(out, eq, runs, alarms, off, diffs, ev, period, events=(), hsdir=N
                 wb["Abgleich"].append(list(row))
             port_stoer_blatt(wb, st)
         bad_blaetter(wb, read_bad(hsdir, period[0], period[1]))
+    if nachl:
+        nachlieferung_blatt(wb, nachl)
     wb.active = 0
     wb.save(out)
 
@@ -2198,7 +2205,8 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
         eq, von.strftime("%y%m%d"), (bis - dt.timedelta(days=1)).strftime("%y%m%d"))))
     if export:
         print("Vollexport der Anlage:  %d Dateien (Trace, Temperatur, Ereignisse)" % len(export))
-    write_xlsx(out, eq, runs, alarms, off, diffs, ev, (von, bis), events, hs, export, anl)
+    nachl = nachlieferung_disk(eq, runs, als, hs, von, bis, off, export) if nachlieferung_noetig(eq) else None
+    write_xlsx(out, eq, runs, alarms, off, diffs, ev, (von, bis), events, hs, export, anl, nachl)
     outs = [out]
     sel = [r for r in runs if r.load and von <= r.load < bis]
     nst = sum(1 for e in events if e.follow and (e.runs or e.pause) and von <= e.start < bis)
@@ -2208,6 +2216,8 @@ def ordner_auswerten(folder, von=None, bis=None, frage=None, dateien=None, eq=No
     print("\nErgebnis:")
     for o in outs:
         print("  " + o)
+    if nachl is not None:
+        nachlieferung_melden(out, nachl)
     return outs
 
 
@@ -2226,6 +2236,8 @@ class HRun:
         self.bath = self.stime = None
         self.events, self.held, self.alarms = [], [], []
         self.ohne_host = None       # 0.13.4: str (Spec-Rezept, evtl. "") = Batch ohne Rezeptauswahl vom Host
+        self.engineering = False    # 0.15.0: Engineering-Lauf (E_<Los>), am H-Server ohne Statuspruefung gestartet
+        self.unprocessed = None     # 0.15.0: Zeit "Batch unprocessed"
 
     @property
     def nr(self):
@@ -2328,9 +2340,9 @@ def read_h_full(folder, eq, days=None, melde=None):
                 if m:
                     alev.append((t, _al_code(int(m[1])), m[2].startswith("8"), m[3].strip()))
                     continue
-                m = re.match(r"(\d{6,8}(?:-\d{6,8})*): (.*)", txt)
+                m = re.match(r"(E_)?(\d{6,8}(?:-\d{6,8})*): (.*)", txt)
                 if m:
-                    key, msg = m[1], m[2]
+                    eng, key, msg = bool(m[1]), m[2], m[3]      # 0.15.0: E_<Los> = Engineering-Lauf
                     ml = re.search(r"logpt:?\s*(\d+),? opn:?\s*(\d+)", msg)     # 0.13.2: Logpunkt je Los
                     if ml and "-" not in key:
                         logpts.append((t, key, ml[1], ml[2]))
@@ -2346,6 +2358,7 @@ def read_h_full(folder, eq, days=None, melde=None):
                             r.recipe = m2[1]
                         else:
                             r.start = t
+                        r.engineering = r.engineering or eng
                         continue
                     if r is None and (msg.startswith("Batch status=UNPROCESSED")
                                       or msg.startswith("Batch processing started")):
@@ -2374,6 +2387,8 @@ def read_h_full(folder, eq, days=None, melde=None):
                         lotfehler.append((t, r.lots, "Logout fehlgeschlagen (runLogout failed)"))
                     elif "process interrupt error reported" in msg:
                         r.interrupt = True
+                    elif msg.startswith("Batch unprocessed"):     # 0.15.0 (HDXU1 E_6326463 10.12.2026)
+                        r.unprocessed = r.unprocessed or t
                     elif msg.startswith("Lot successfully put on hold"):
                         holds.append((t, key))
                     continue
@@ -2675,7 +2690,7 @@ def h_versuche(r, norm):
     return txt, erg
 
 
-def write_h_xlsx(out, eq, h, von, bis):
+def write_h_xlsx(out, eq, h, von, bis, nachl=None):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -2786,11 +2801,14 @@ def write_h_xlsx(out, eq, h, von, bis):
                      "; ".join(getattr(r, "zweimal", None) or ()) or None,
                      "; ".join(getattr(r, "lotfehler", None) or ()) or None,
                      ("ohne Host (an der Anlage gestartet?)" + (", Spec-Rezept " + r.ohne_host if r.ohne_host else ""))
-                     if getattr(r, "ohne_host", None) is not None else "Host"])
+                     if getattr(r, "ohne_host", None) is not None else
+                     ("Engineering-Lauf" + (", H-Server: nur 'Batch unprocessed'" if r.unprocessed and not r.wet_end
+                                            else "")) if r.engineering else "Host"])
     nprob = sum(1 for row in rows if row[19])
     nzwei = sum(1 for row in rows if row[20])
     nlogf = sum(1 for row in rows if row[21])
-    nohne = sum(1 for row in rows if row[22] != "Host")
+    nohne = sum(1 for row in rows if row[22].startswith("ohne Host"))
+    neng = sum(1 for row in rows if row[22].startswith("Engineering"))
     sheet(ws, ["Lose", "Rezept", "Los empfangen", "Batch Start", "Nass Start", "Nass Ende", "Entladen",
                "Lauf min", "Nass min", "Nass ueblich min", "Haelfte", "Abbruch-Warnung", "Stoerung Nr",
                "Alarme", "Alarmtexte", "Weiterfahrversuche", "Ergebnis", "Angehalten durch Abbruch",
@@ -2841,6 +2859,7 @@ def write_h_xlsx(out, eq, h, von, bis):
                 ("  davon Los zweimal gefahren (gleicher Logpunkt, %d h)" % ZWEIMAL_STUNDEN,
                  nzwei),
                 ("  davon ohne Rezeptauswahl vom Host (Spalte Rezeptauswahl)", nohne),
+                ("  davon Engineering-Laeufe (E_<Los>, Spalte Rezeptauswahl)", neng),
                 ("Logout fehlgeschlagen / PP-Select abgelehnt (Blatt Logout-Fehler)",
                  "%d (davon %d keinem Lauf zuzuordnen, z. B. Batch ohne Rezeptauswahl vom Host)" % (
                      sum(1 for x in h.get("lotfehler", ()) if inp(x[0])),
@@ -2853,7 +2872,8 @@ def write_h_xlsx(out, eq, h, von, bis):
                 ("", ""),
                 ("Nicht im H-Server", "In welchem Flow-Schritt abgebrochen wurde und welcher Schritt wiederholt"
                                       " wurde, steht nur im Prozesslog der Anlage (Diskette)."),
-                ]:
+                ] + ([("Nachlieferung (0.15.0)", "%d Anforderungen, siehe Blatt Nachlieferung" % len(nachl)
+                       if nachl else "keine noetig")] if nachl is not None else []):
         ws.append(list(row))
     ws.column_dimensions["A"].width = 44
     ws.column_dimensions["B"].width = 100
@@ -2874,6 +2894,9 @@ def write_h_xlsx(out, eq, h, von, bis):
             ws.append(list(row))
         port_stoer_blatt(wb, st)
     bad_blaetter(wb, read_bad(h["dir"], von, bis))
+    if nachl:
+        nachlieferung_blatt(wb, nachl)
+        wb.active = 0
     wb.save(out)
 
 
@@ -2906,15 +2929,268 @@ def h_auswerten(eq, hsdir, outdir, von=None, bis=None, melde=print):
     melde("Lese H-Server %s bis %s ..." % (von.strftime("%d.%m.%Y"), (bis - dt.timedelta(days=1)).strftime("%d.%m.%Y")))
     h = read_h_full(hsdir, eq, days, melde)
     h_ereignisse(h)
+    nachl = nachlieferung_zusammenfassen(nachlieferung_h(eq, h, von, bis))     # 0.15.0
     os.makedirs(outdir, exist_ok=True)
     out = _freier_name(os.path.join(outdir, "%s_%s-%s_H-Server.xlsx" % (
         eq, von.strftime("%y%m%d"), (bis - dt.timedelta(days=1)).strftime("%y%m%d"))))
-    write_h_xlsx(out, eq, h, von, bis)
+    write_h_xlsx(out, eq, h, von, bis, nachl if nachlieferung_noetig(eq) else None)
     ev = [e for e in h["events"] if von <= e.start < bis]
     melde("%d Laeufe, %d Stoerungen, davon %d Prozessabbrueche" % (
         sum(1 for r in h["runs"] if von <= (r.start or r.select) < bis), len(ev), sum(1 for e in ev if e.follow)))
     melde("Ergebnis: %s" % out)
+    if nachlieferung_noetig(eq):
+        nachlieferung_melden(out, nachl)
     return out
+
+
+# ================================================================ Nachlieferung (0.15.0)
+# Thomas 20.12.2026 (Abbruchdispo): Er liefert H-Server plus Diskettendaten (proc/.al), DNS821 laeuft wie bisher.
+# Wo das Ergebnis nicht eindeutig ist, sagt DNS821 klar: "Bitte Daten nachliefern: Anlage X, von ... bis ...,
+# welche Dateien". Beispiel: Engineering-Lauf E_6326463 (HDXU1, 10.12.2026): im H-Server nur "Batch unprocessed",
+# die Anlage hat ihn aber voll gefahren - das sieht man nur im Prozesslog. AP01/AP02 haben nur H-Server-Daten,
+# dort wird nie etwas angefordert (DNS821 wertet nur HDXU/HDXN aus).
+NACHLIEFERUNG = []      # alle Anforderungen der letzten Auswertung(en), fuer die Browser-Oberflaeche
+
+NL_PROC = "Prozesslog (Process.NNNN.Log bzw. proc-*.csv) und Alarmliste (ALARM_1.Log bzw. al-*.csv)"
+NL_AL = "Alarmliste der Anlage (ALARM_1.Log bzw. al-*.csv)"
+NL_HS = "H-Server-Dateien YYMMDD.log, .lot und .al"
+NL_TRACE = "Trace/Badtemperatur der Anlage (TRACE_*.CHB1/CHB2.Log bzw. trace-chb1/-chb2.csv)"
+NL_RAND = dt.timedelta(minutes=30)      # Zeitfenster grosszuegig: Uhren H-Server/Anlage liegen 1-3 min auseinander
+NL_LUECKE_MAX = 20                       # groessere Spruenge der Process-Nummer = Zaehler zurueckgesetzt
+
+
+def nachlieferung_noetig(eq):
+    return (eq or "").upper().startswith("HDX")
+
+
+def _nl(eq, von, bis, dateien, grund, lauf=None):
+    return {"anlage": eq, "von": von, "bis": max(bis, von), "dateien": dateien, "grund": grund, "lauf": lauf}
+
+
+def nachlieferung_zusammenfassen(items):
+    """Gleiche Anlage + gleiche Dateien, Zeitfenster ueberlappend oder weniger als 1 h auseinander -> ein Eintrag."""
+    out = []
+    for it in sorted(items, key=lambda x: (x["anlage"], x["dateien"], x["von"])):
+        last = out[-1] if out else None
+        if last and last["anlage"] == it["anlage"] and last["dateien"] == it["dateien"] \
+                and it["von"] <= last["bis"] + dt.timedelta(hours=1):
+            last["bis"] = max(last["bis"], it["bis"])
+            last["gruende"] += [it["grund"]] if it["grund"] not in last["gruende"] else []
+            last["laeufe"] += [it["lauf"]] if it["lauf"] and it["lauf"] not in last["laeufe"] else []
+        else:
+            out.append(dict(it, gruende=[it["grund"]], laeufe=[it["lauf"]] if it["lauf"] else []))
+    out.sort(key=lambda x: (x["anlage"], x["von"]))
+    return out
+
+
+def _nl_zeit(t):
+    return t.strftime("%d.%m.%Y %H:%M")
+
+
+def nachlieferung_text(it):
+    return "Bitte Daten nachliefern: %s, von %s bis %s - %s. Grund: %s" % (
+        it["anlage"], _nl_zeit(it["von"]), _nl_zeit(it["bis"]), it["dateien"], "; ".join(it["gruende"]))
+
+
+def nachlieferung_h(eq, h, von, bis):
+    """Nur H-Server (ohne Diskette): Was ist aus dem H-Server allein nicht eindeutig?"""
+    if not nachlieferung_noetig(eq):
+        return []
+    inp = lambda t: t is not None and von <= t < bis
+    runs = sorted((r for r in h["runs"] if inp(r.start or r.select)), key=lambda r: r.start or r.select)
+    alle = sorted(h["runs"], key=lambda r: r.select)
+    # Datenende = letzte Zeit, die der H-Server zu irgendeinem Lauf geschrieben hat; was danach noch nass war, lief
+    # beim Kopieren noch (die Haelften laufen parallel, darum nicht nur der allerletzte Lauf)
+    ende_daten = max((t for r in alle for t in (r.select, r.start, r.wet_start, r.wet_end, *r.unload.values()) if t),
+                     default=None)
+    items = []
+    for i, r in enumerate(runs):
+        t0 = r.start or r.select
+        ende = min(r.wet_end or r.end or t0 + dt.timedelta(hours=3), t0 + dt.timedelta(hours=8))
+        lauf = "%s (%s)" % (" / ".join(r.lots), r.recipe or "?")
+        if r.engineering:
+            # HDXU1 E_6326463 (10.12.2026): erst "Batch unprocessed", 40 min spaeter doch nass gefahren
+            if r.wet_end:
+                t1 = ende
+                text = ("Engineering-Lauf E_%s (Rezept vom Bediener, alle Statuspruefungen aus): was die Anlage "
+                        "wirklich gefahren hat, steht nur im Prozesslog" % "-".join(r.lots))
+            else:
+                nach = [x.select for x in alle if x.select > t0 and x is not r]
+                t1 = min(max(nach[0] if nach else t0, t0 + dt.timedelta(hours=1)), t0 + dt.timedelta(hours=6))
+                text = ("Engineering-Lauf E_%s: H-Server zeigt %s, ob und wie weit die Anlage ihn gefahren hat, steht "
+                        "nur im Prozesslog" % ("-".join(r.lots), "nur 'Batch unprocessed'" if r.unprocessed
+                                               else "kein Nass-Ende"))
+            items.append(_nl(eq, t0 - NL_RAND, t1 + NL_RAND, NL_PROC, text, lauf))
+            continue
+        if getattr(r, "ohne_host", None) is not None:
+            items.append(_nl(eq, t0 - NL_RAND, ende + NL_RAND, NL_PROC,
+                             "Lauf ohne Rezeptauswahl vom Host: welches Rezept die Anlage gefahren hat, steht nur im "
+                             "Prozesslog", lauf))
+        if r.interrupt or any(e.follow for e in r.events):
+            items.append(_nl(eq, t0 - NL_RAND, ende + NL_RAND, NL_PROC,
+                             "Prozessabbruch: in welchem Schritt abgebrochen und was wiederholt wurde (Abbruchdispo), "
+                             "steht nur im Prozesslog", lauf))
+        elif r.wet_start and not r.wet_end and r.wet_start < ende_daten - dt.timedelta(hours=3):
+            items.append(_nl(eq, t0 - NL_RAND, r.wet_start + dt.timedelta(hours=3), NL_PROC,
+                             "Nass begonnen, aber kein Nass-Ende im H-Server", lauf))
+    items += _nl_hs_tage(eq, h["dir"], von, bis)
+    return items
+
+
+def _nl_hs_tage(eq, hsdir, von, bis):
+    """H-Server-Tage im Zeitraum, fuer die keine YYMMDD.log da ist."""
+    da = {t.date() for t in _h_tage(hsdir)} if hsdir and os.path.isdir(hsdir) else set()
+    fehlt = []
+    d = von.date()
+    while d < bis.date():
+        if d not in da:
+            fehlt.append(d)
+        d += dt.timedelta(days=1)
+    items = []
+    for d in fehlt:
+        t = dt.datetime.combine(d, dt.time())
+        items.append(_nl(eq, t, t + dt.timedelta(days=1) - dt.timedelta(minutes=1), NL_HS,
+                         "keine H-Server-Daten fuer diesen Tag" if da else "keine H-Server-Daten dabei"))
+    return items
+
+
+def nachlieferung_disk(eq, runs, als, hs, von, bis, off, export=None):
+    """Mit Diskettendaten: Laeufe im H-Server ohne Prozesslog, Luecken in den Process-Nummern, fehlende Dateien."""
+    if not nachlieferung_noetig(eq):
+        return []
+    items = []
+    loads = sorted((r for r in runs if r.load), key=lambda r: r.load)
+    if not als:
+        items.append(_nl(eq, von, bis - dt.timedelta(minutes=1), NL_AL, "keine Alarmliste der Anlage dabei"))
+    items += _nl_hs_tage(eq, hs, von, bis)
+    # 1) Process-Nummern mit Luecke (HDXU1 19.12.: Process.7825 fehlte in der Sammlung)
+    num = sorted((r for r in loads if r.nr is not None), key=lambda r: r.nr)
+    for a, b in zip(num, num[1:]):
+        if 1 < b.nr - a.nr <= NL_LUECKE_MAX:
+            t0, t1 = a.load, b.load       # die Haelften laufen parallel: fehlender Lauf kann vor a.unload beginnen
+            if t1 < von or t0 >= bis:
+                continue
+            fehlen = ", ".join("Process.%d.Log" % n for n in range(a.nr + 1, b.nr))
+            items.append(_nl(eq, min(t0, t1), max(t0, t1), "Prozesslog " + fehlen,
+                             "Process-Nummer fehlt in den gelieferten Daten (zwischen Lauf %d und %d)" % (a.nr, b.nr)))
+    # 2) Laeufe im H-Server, zu denen kein Prozesslog da ist (auch Engineering-Laeufe)
+    if hs and os.path.isdir(hs):
+        first = (von - dt.timedelta(days=1)).date()
+        days = {first + dt.timedelta(days=i) for i in range((bis.date() - first).days + 1)}
+        try:
+            h = read_h_full(hs, eq, days)
+        except Exception as e:      # H-Server-Abgleich ist Zugabe, die Auswertung soll daran nicht scheitern
+            print("  WARNUNG: H-Server-Laeufe fuer die Nachlieferungspruefung nicht lesbar (%s)" % e)
+            h = {"runs": []}
+        by_lot = defaultdict(list)
+        for r in loads:
+            for lot in r.lots:      # Prozesslog schreibt Engineering-Lose als E_6326463, der H-Server-Schluessel ohne E_
+                by_lot[re.sub(r"^E_", "", lot)].append(r.load + dt.timedelta(seconds=off))
+        letzt_hs = max((t for ts in by_lot.values() for t in ts), default=None)
+        for hr in h["runs"]:
+            t0 = hr.start or hr.select
+            if not (von <= t0 < bis) or not (hr.start or hr.wet_start or hr.engineering):
+                continue
+            if any(abs((t - t0).total_seconds()) <= 5400 for lot in hr.lots for t in by_lot.get(lot, ())):
+                continue
+            ende = hr.end or hr.wet_end or t0 + dt.timedelta(hours=3)
+            grund = ("Engineering-Lauf E_%s, im H-Server %s, Prozesslog dazu fehlt" % (
+                "-".join(hr.lots), "nur 'Batch unprocessed'" if hr.unprocessed and not hr.wet_end else "gefahren")
+                     if hr.engineering else "Lauf nach dem letzten Lauf im Prozesslog (Daten vorher gezogen?)"
+                     if letzt_hs is not None and t0 > letzt_hs else
+                     "Lauf steht im H-Server, aber nicht in den gelieferten Prozesslogs")
+            items.append(_nl(eq, t0 - NL_RAND, ende + NL_RAND, NL_PROC, grund,
+                             "%s (%s)" % (" / ".join(hr.lots), hr.recipe or "?")))
+    elif loads:
+        # ohne H-Server: wenigstens den Zeitraum gegen die Prozesslogs pruefen
+        if von < loads[0].load - dt.timedelta(hours=2):
+            items.append(_nl(eq, von, loads[0].load, NL_PROC, "Prozesslog beginnt erst am %s" % _nl_zeit(loads[0].load)))
+        letzt = loads[-1].unload or loads[-1].wet_end or loads[-1].load
+        if bis > letzt + dt.timedelta(hours=2) and bis <= dt.datetime.now():
+            items.append(_nl(eq, letzt, bis - dt.timedelta(minutes=1), NL_PROC, "Prozesslog endet schon am %s" % _nl_zeit(letzt)))
+    return items
+
+
+def nachlieferung_laeufe(eq, sel, norm, export=None):
+    """Laeufe, bei denen "Rezept ganz gefahren?" nicht eindeutig ist (nach chemie_pruefen/protokollluecken)."""
+    if not nachlieferung_noetig(eq):
+        return []
+    items = []
+    letzte = max((r.load for r in sel if r.load), default=None)
+    for r in sel:
+        # Laeufe, die beim Kopieren noch liefen: der letzte und alle, die danach nicht weiter als 4 h davor begannen
+        noch_offen = letzte is not None and r.load >= letzte - dt.timedelta(hours=4)
+        g = gefahren(r, norm)
+        name = "Process.%d.Log" % r.nr if r.nr is not None else "Prozesslog"
+        lauf = "%s (%s)" % (" / ".join(r.lots), r.recipe or "?")
+        t0 = r.load
+        t1 = r.unload or r.wet_end or r.load + dt.timedelta(hours=3)
+        if g.startswith("unklar"):
+            items.append(_nl(eq, t0, t1, "Prozesslog " + name + " (vollstaendig)",
+                             "Lauf ohne Schritte im Prozesslog - Datei vermutlich abgeschnitten", lauf))
+        elif g.startswith("laeuft noch") and not noch_offen:
+            items.append(_nl(eq, t0, t1, "Prozesslog " + name + " (vollstaendig)",
+                             "Lauf ohne Ende im Prozesslog, obwohl danach weitere Laeufe kamen", lauf))
+        elif g.startswith("laeuft noch"):
+            items.append(_nl(eq, t0, t1, "Prozesslog der letzten Laeufe (nach Laufende neu ziehen)",
+                             "%s: Lauf war beim Kopieren noch nicht fertig" % name, lauf))
+        elif g.startswith("pruefen") and r.chemie and all(st == LUECKE for n, st, t in r.chemie) and not export:
+            items.append(_nl(eq, r.wet_start or t0, r.wet_end or t1, NL_TRACE,
+                             "Chemie-Schritt fehlt im Prozesslog, Nasszeit aber normal: ob die Chemie lief, zeigt die "
+                             "Badtemperatur", lauf))
+    return items
+
+
+def nachlieferung_blatt(wb, items):
+    """Blatt "Nachlieferung" vorne einfuegen (auch wenn leer: dann steht dort 'keine noetig')."""
+    from openpyxl.styles import Font, PatternFill
+    ws = wb.create_sheet("Nachlieferung", 0)
+    if not items:
+        ws.append(["Keine Nachlieferung noetig - die gelieferten Daten reichen fuer eine eindeutige Auswertung."])
+        ws.column_dimensions["A"].width = 100
+        return
+    ws.append(["Bitte diese Daten nachliefern (Zeiten ungefaehr: H-Server- und Anlagenuhr weichen wenige Minuten ab)"])
+    ws["A1"].font = Font(bold=True, size=12)
+    ws.append([])
+    head = ["Anlage", "von", "bis", "Welche Dateien", "Grund", "Laeufe (Lose, Rezept)"]
+    ws.append(head)
+    for c in ws[3]:
+        c.font = Font(bold=True)
+    gelb = PatternFill("solid", fgColor="FFF2CC")
+    for it in items:
+        ws.append([it["anlage"], it["von"], it["bis"], it["dateien"], "; ".join(it["gruende"]),
+                   "; ".join(it["laeufe"]) or None])
+        for c in ws[ws.max_row]:
+            c.fill = gelb
+        ws.cell(ws.max_row, 2).number_format = ws.cell(ws.max_row, 3).number_format = "DD.MM.YYYY hh:mm"
+    for col, w in zip("ABCDEF", (9, 17, 17, 60, 90, 40)):
+        ws.column_dimensions[col].width = w
+    ws.freeze_panes = "A4"
+
+
+def nachlieferung_melden(out, items):
+    """Konsole/Browser-Protokoll + Textdatei neben der Excel-Datei. Gibt den Pfad der Textdatei zurueck (oder None)."""
+    NACHLIEFERUNG.extend(items)
+    if not items:
+        print("Nachlieferung: keine noetig.")
+        return None
+    print("\nHINWEIS: %d Nachlieferung%s noetig:" % (len(items), "en" if len(items) > 1 else ""))
+    for it in items:
+        print("  HINWEIS: " + nachlieferung_text(it))
+    path = _freier_name(os.path.splitext(out)[0] + "_Nachlieferung.txt")
+    try:
+        with open(path, "w", encoding="utf-8-sig") as f:
+            f.write("DNS821 %s - Nachlieferung zu %s\n" % (VERSION, os.path.basename(out)))
+            f.write("Zeiten ungefaehr: H-Server- und Anlagenuhr weichen wenige Minuten ab.\n\n")
+            for it in items:
+                f.write(nachlieferung_text(it) + "\n")
+                if it["laeufe"]:
+                    f.write("    Laeufe: %s\n" % "; ".join(it["laeufe"]))
+                f.write("\n")
+        print("  (steht auch in %s und im Blatt Nachlieferung)" % path)
+    except OSError:
+        path = None
+    return path
 
 
 # ================================================================ Be-/Entladen an den Ports (0.12.0)
