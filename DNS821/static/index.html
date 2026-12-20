@@ -44,6 +44,8 @@ input[type=text],textarea{width:100%}
 .calhead{display:flex;justify-content:space-between;align-items:center;margin-top:8px}
 #result{padding:12px 14px;border-bottom:1px solid var(--line);display:none;background:var(--ok)}
 #result a{color:var(--accent)}
+#result .nachl{margin-top:8px;padding:8px 10px;border:1px solid var(--warn);border-radius:6px;background:#fff7e6;color:#5c3600}
+#result .nachl li{margin:3px 0}
 #log{font-family:Consolas,monospace;font-size:12px;white-space:pre-wrap;padding:8px 14px}
 #log .WARNING{color:var(--warn)} #log .ERROR{color:var(--err)}
 .modal{position:fixed;inset:0;background:rgba(16,24,40,.35);display:none;align-items:center;justify-content:center;z-index:10}
@@ -185,6 +187,9 @@ async function poll(){
     const rk = JSON.stringify(s.result);
     if(s.result && rk !== lastRes){ lastRes = rk; const r = $("result"); r.style.display = "block";
       if(s.result.ok){ r.innerHTML = `<b>Fertig</b> (${s.result.seconds} s)` + s.result.files.map((f,i) => `<div>${esc(f)} &nbsp;<a href="#" data-i="${i}">öffnen</a> · <a href="/api/download?t=${T}&file=${encodeURIComponent(f)}">herunterladen</a></div>`).join("")
+          + (s.result.nachlieferung && s.result.nachlieferung.length
+             ? `<div class="nachl"><b>Bitte Daten nachliefern</b> (steht auch im Blatt „Nachlieferung“ und in der Textdatei daneben):<ul>` + s.result.nachlieferung.map(t => `<li>${esc(t.replace(/^Bitte Daten nachliefern: /, ""))}</li>`).join("") + `</ul></div>`
+             : s.result.nachl_geprueft ? `<div class="muted">Nachlieferung: keine nötig.</div>` : "")
           + `<div class="muted">Wichtig: Blätter „Problemlots“, „Störungen“, „Wartezeiten“ und „Be-Entladen Trend“.</div>`;
         r.querySelectorAll("a[data-i]").forEach(a => a.onclick = e => { e.preventDefault(); api("/api/openfile", {file:s.result.files[+a.dataset.i]}); }); }
       else r.innerHTML = `<span class="err"><b>Fehler:</b> ${esc(s.result.error)}</span>`; }

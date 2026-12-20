@@ -1,4 +1,31 @@
-# DNS821 0.14.0
+# DNS821 0.15.0
+
+## 0.15.0 (20.12.2026) - Nachlieferung: DNS821 sagt, welche Daten fuer eine eindeutige Abbruchdispo fehlen
+Ablauf wie bisher: H-Server plus Diskettendaten (proc/al bzw. Process.NNNN.Log/ALARM_1.Log) auswerten. Ist etwas nicht
+eindeutig, steht vorne das Blatt **Nachlieferung**, daneben eine Textdatei `..._Nachlieferung.txt`, und im Browser ein
+gelber Kasten: "Bitte Daten nachliefern: Anlage, von ... bis ..., welche Dateien, Grund". Ist alles eindeutig, steht im
+Blatt Abgleich/Uebersicht "Nachlieferung: keine noetig" (kein eigenes Blatt).
+
+Mit Diskettendaten wird angefordert:
+* Lauf im H-Server, zu dem kein Prozesslog da ist (auch Engineering-Laeufe E_<Los>; nach dem letzten Lauf im Prozesslog
+  heisst es "Daten vorher gezogen?").
+* Fehlende Process-Nummer zwischen zwei gelieferten Laeufen (z. B. Process.7825.Log, HDXU1 16.12.2026).
+* Lauf ohne Schritte (Datei abgeschnitten) oder ohne Ende, obwohl spaeter noch Laeufe kamen; Laeufe, die beim Kopieren
+  noch liefen ("nach Laufende neu ziehen").
+* Protokollluecke (Chemie-Schritt fehlt, Nasszeit normal): Trace/Badtemperatur, wenn kein Vollexport dabei ist.
+* Keine Alarmliste der Anlage; Tage ohne H-Server-Datei.
+
+Nur H-Server (ohne Diskette) wird das Prozesslog angefordert fuer: Prozessabbrueche (Abbruchdispo), Engineering-Laeufe,
+Laeufe ohne Rezeptauswahl vom Host, Laeufe mit Nass-Start ohne Nass-Ende (nicht die, die beim Kopieren noch liefen).
+
+Neu im H-Server-Teil: Engineering-Laeufe (Zeilen "E_6326463: ...") wurden bisher gar nicht gelesen. Jetzt sind sie Laeufe
+mit "Engineering-Lauf" in der Spalte Rezeptauswahl. HDXU1 E_6326463 (10.12.2026): erst "Batch unprocessed", 40 min
+spaeter doch nass gefahren (14:59-15:52) - H-Server und Prozesslog stimmen also ueberein. HDXU1 07.-16.12.: 391 statt 390 Laeufe.
+
+AP01/AP02 laufen nicht ueber DNS821 (nur H-Server-Daten), dort wird nie etwas angefordert.
+
+Geprueft: HDXU1 07.-16.12. mit Rohdaten (3 Anforderungen: Trace zu Lauf 7817, Process.7825, letzte zwei Laeufe neu
+ziehen), alle 7 Anlagen nur H-Server 07.-16.12., HDXU5 01.-04.12. mit TEMP.zip (1 Lauf nach Kopierzeitpunkt).
 
 ## 0.14.0 (19.12.2026) - gleicher Auswertestand wie DNS821 in makro3 (makro3/dns/dns821.py)
 * HDXU1-Rohdateien direkt lesbar: Process.NNNN.Log ohne Kopfzeile (Lauf beginnt bei "LotID 1"), ALARM_1.Log ohne
@@ -18,7 +45,7 @@
   (CHB1 5,80-6,08 %, CHB2 5,86-6,17 %), 14 Anlagenalarme wie mit 0.9.4.
 
 ## So geht es (kurz)
-1. ZIP **entpacken** (Rechtsklick auf DNS821-0.14.0.zip > Alle extrahieren). Nicht im ZIP doppelklicken.
+1. ZIP **entpacken** (Rechtsklick auf DNS821-0.15.0.zip > Alle extrahieren). Nicht im ZIP doppelklicken.
 2. Im entpackten Ordner **DNS821.bat** doppelklicken. Ein schwarzes Fenster geht auf und der Browser zeigt
    die Bedienung (gleich aufgebaut wie makro3). Das schwarze Fenster offen lassen, solange man auswertet.
 3. Links die **Anlage** anklicken (HDXU1 ... HDXN2 oder "alle"). Darunter steht, fuer welche Tage es
